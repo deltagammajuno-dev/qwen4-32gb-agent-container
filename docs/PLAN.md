@@ -71,7 +71,7 @@ Only one model fits in memory at a time; Ollama swaps them when you switch.
 | `bin/model` | `model strong` or `model fast`: switches opencode's default model. |
 | `bin/clone` | `clone org/repo`: clones into `/workspace`; warns if the repo has no `.handoff/` and offers to copy in `PLANNER.md`. `clone --fork org/repo` (bot stage): forks to the signed-in account with `gh repo fork --clone`, keeping the original as `upstream`. |
 | `bin/handoff` | `handoff <issue>`: fetches the issue's latest `## Task card` comment, checks out the card's branch, starts opencode with the card as its first message. |
-| `bin/test-quiet` | Runs the commands in the repo's `.handoff/tests.md` and prints only each failing test's name and first few error lines. |
+| `bin/test-quiet` | Runs the commands in the repo's `.handoff/tests.md` and prints only each failing test's name and first few error lines. When `tests.md` names a focused-test selector (a script that picks the specs for a branch's changes), it runs that selector's specs instead of guessing. |
 | `bin/verify` | The checks under Verification, pass or fail for each. |
 | `README.md` | Setup, daily use, the handoff kit, editing the allowlist, the Codex sign-in that works in a container (look up a device-code login in Codex's docs), and the later switch to the bot account. |
 
@@ -87,10 +87,12 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 | --- | --- | --- |
 | `.handoff/PLANNER.md` | Instructions for the planner, whatever tool it runs in. It starts by reading the project's full docs (`CLAUDE.md`, the spec), because Codex and opencode load only the short `AGENTS.md`. Then: onboarding a repo, when to hand off, the task card format, how to review. | Copied from this repo, same in every project |
 | `AGENTS.md` (project root) | The local agent's brief, about 150 lines at most: the project in three lines, commands, layout, test helpers with one short example, the hard rules. | The planner, once per repo |
-| `.handoff/tests.md` | Focused and full test commands, how to regenerate fixtures, the baseline of tests already failing. | The planner, once per repo |
+| `.handoff/tests.md` | Focused and full test commands, the repo's focused-test selector if it has one (a project: `node scripts/e2e-specs.mjs`), how to regenerate fixtures, the baseline of tests already failing, and the result of the scoping check below. | The planner, once per repo |
 | Task card | One per handoff, posted as an issue comment headed `## Task card`. | The planner, per issue |
 
-**Onboarding a repo (planner, once).** Read the repo's docs. Write `AGENTS.md` and `.handoff/tests.md`. Run the test suite once and record failures as the baseline. Open a PR; the maintainer merges.
+**Onboarding a repo (planner, once).** Read the repo's docs. Write `AGENTS.md` and `.handoff/tests.md`. Run the test suite once and record failures as the baseline. Then check that the tests are scoped (below). Open a PR; the maintainer merges.
+
+**Scoped tests (planner, at onboarding).** A local model can only follow a task card if a change breaks the tests the card predicts and no others. So each rule should have one owning test, tests should reach UI controls by id rather than by assumed layout (which tab, which position), and each test should set up the state it reads rather than rely on defaults. To check, temporarily reorder something many tests touch, such as a tray's tabs, run the suite, and count the failures; don't commit the change. If many tests fail besides the owner, file and fix a scoping cleanup before handing off work in that area. a project #159 is the model: before it, rotating every module's tabs broke 38 tests; after it, only each module's one owning test. Record the result in `tests.md`.
 
 **When to hand off.** Hand off well-specified changes to a known set of files, about 300 changed lines or fewer, with tests that follow existing patterns. Keep with the planner: design or UX judgment, unclear requirements, shared architecture, docs in the repo's house style, and deciding whether a failing test is a regression. Split bigger work into cards that each end with focused tests green.
 
