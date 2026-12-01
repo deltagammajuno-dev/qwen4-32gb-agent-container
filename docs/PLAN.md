@@ -4,7 +4,7 @@ Decided with the maintainer on 2026-12-01. The editable copy of this plan is the
 
 ## Overview
 
-One public repo holds a VS Code dev container, based on Anthropic's reference container. It runs a frontier planner (Claude Code or OpenAI's Codex CLI, each on its own subscription) and opencode on local models side by side, behind a default-deny firewall with an allowlist the maintainer edits. The local models run natively on the Mac through Ollama, using the Apple GPU. The container reaches them at `host.docker.internal:11434`.
+One private repo holds a VS Code dev container, based on Anthropic's reference container. It runs a frontier planner (Claude Code or OpenAI's Codex CLI, each on its own subscription) and opencode on local models side by side, behind a default-deny firewall with an allowlist the maintainer edits. The local models run natively on the Mac through Ollama, using the Apple GPU. The container reaches them at `host.docker.internal:11434`.
 
 The sandbox contains the agents: their shell commands, file edits and web fetches. Projects are cloned fresh into a container volume, never mounted from the Mac. At first, local guards in the container keep the agents off `main`, backed by a narrow token. A later step moves the agents to a bot account that GitHub itself blocks from pushing to the maintainer's repos.
 
@@ -31,7 +31,7 @@ Mac (32 GB)
 | Code | Repos cloned into a container volume | Mac files stay out of reach |
 | GitHub | Now: narrow token + local guards (pre-push hook, deny rules). Later: bot account in a free org | Simple to start; GitHub enforcement added later at no cost; the maintainer merges |
 | Runtime | Docker Desktop + VS Code Dev Containers | What the maintainer already uses |
-| Repo | This repo, public | Boilerplate, no secrets; free branch protection |
+| Repo | This repo, private; protecting `main` can wait | Mostly maintained by Claude, so it needs less scrutiny than the project repos the local models will work in |
 
 Only one model fits in memory at a time; Ollama swaps them when you switch.
 
@@ -41,7 +41,7 @@ Only one model fits in memory at a time; Ollama swaps them when you switch.
 2. **Tune Ollama, then restart it.** Context length 64K in Ollama's settings (or `launchctl setenv OLLAMA_CONTEXT_LENGTH 65536`). Optional: `launchctl setenv OLLAMA_FLASH_ATTENTION 1` and `launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0`.
 3. **Pull and smoke-test both models.** `ollama pull qwen3.8:27b`, `ollama pull qwen3-coder:30b`, then `ollama run qwen3-coder:30b "write a bash one-liner that counts lines in *.py"`.
 4. **Cap Docker's memory** at about 6 GB (Resources → Memory). The model lives outside Docker and needs 18 to 22 GB.
-5. **Protect this repo's main** (free on public repos): require a pull request, block force pushes and deletion.
+5. **Later, optional: protect this repo's main.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 6 and 9).
 6. **Create a narrow GitHub token.** Fine-grained, limited to the repos the agents work on: Contents, Pull requests and Issues read/write, Metadata read. Administration off. 90-day expiry. On private repos GitHub won't stop a push to main; the local guards do until step 9.
 7. **Hand the build to Claude Code** in this repo. `CLAUDE.md` points it at the build spec below.
 8. **First launch.** Clone this repo, open it in VS Code, Dev Containers: Reopen in Container. Inside:
