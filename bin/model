@@ -1,0 +1,38 @@
+#!/bin/bash
+# model strong | model fast: switch opencode's default local model.
+# model (no argument): show the current one.
+set -euo pipefail
+
+conf="$HOME/.config/opencode/opencode.json"
+strong="local/qwen3.8:27b"
+fast="local/qwen3-coder:30b"
+
+if [ ! -f "$conf" ]; then
+    echo "model: $conf is missing. Rebuild the container, or run" >&2
+    echo "       /usr/local/share/code-container/post-create.sh" >&2
+    exit 1
+fi
+
+case "${1:-}" in
+    strong) target="$strong" ;;
+    fast) target="$fast" ;;
+    "")
+        current="$(jq -r '.model // "unset"' "$conf")"
+        case "$current" in
+            "$strong") echo "strong ($current)" ;;
+            "$fast") echo "fast ($current)" ;;
+            *) echo "$current" ;;
+        esac
+        exit 0 ;;
+    *)
+        echo "Usage: model [strong|fast]" >&2
+        echo "  strong  $strong  dense, slower, better at hard changes" >&2
+        echo "  fast    $fast  MoE, much quicker, good for small tasks" >&2
+        exit 1 ;;
+esac
+
+tmp="$(mktemp "$conf.XXXXXX")"
+jq --arg m "$target" '.model = $m' "$conf" > "$tmp"
+mv "$tmp" "$conf"
+echo "opencode now defaults to $1 ($target)."
+echo "Ollama loads it on first use; only one model fits in memory at a time."

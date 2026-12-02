@@ -1,0 +1,95 @@
+#!/bin/bash
+# handoff <issue>: run the issue's latest task card on the local model.
+#
+# Fetches the newest comment on <issue> that starts with "## Task card",
+# checks out the branch the card names, and starts opencode with the card as
+# its first message. Run it inside the project's clone.
+#
+# Options:
+#   --print     show the card and branch, change nothing
+#   --run       run non-interactively (`opencode run`) instead of the TUI
+set -euo pipefail
+
+usage() {
+    echo "Usage: handoff [--print|--run] <issue-number>" >&2
+    exit 1
+}
+
+mode=tui
+case "${1:-}" in
+    --print) mode=print; shift ;;
+    --run) mode=run; shift ;;
+esac
+[ $# -eq 1 ] || usage
+issue="${1#\#}"
+[[ "$issue" =~ ^[0-9]+$ ]] || usage
+
+git rev-parse --show-toplevel >/dev/null 2>&1 || {
+    echo "handoff: run this inside a project clone (cd /workspace/<repo>)." >&2
+    exit 1
+}
+cd "$(git rev-parse --show-toplevel)"
+
+# Newest comment whose first line is "## Task card".
+# Leading HTML comments (the template's instructions) are allowed and dropped.
+card="$(gh issue view "$issue" --json comments --jq '
+    [.comments[] | .body | sub("^\\s*(<!--(.|\\n)*?-->\\s*)*"; "")
+     | select(test("^## Task card"))] | last // empty')"
+if [ -z "$card" ]; then
+    echo "handoff: issue #$issue has no comment starting with '## Task card'." >&2
+    echo "         The planner posts one (see .handoff/PLANNER.md)." >&2
+    exit 1
+fi
+
+# The card names its branch on a line like: **Branch:** `local/153-bar-limit`
+branch="$(printf '%s\n' "$card" | sed -n -E 's/^[^A-Za-z]*Branch:?[*_ ]*:?[[:space:]]*`?([^`[:space:]]+)`?.*$/\1/p' | head -n1)"
+if [ -z "$branch" ]; then
+    echo "handoff: the task card has no 'Branch:' line." >&2
+    exit 1
+fi
+if ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
+    echo "handoff: '$branch' is not a valid branch name." >&2
+    exit 1
+fi
+case "$branch" in
+    main|master) echo "handoff: the card's branch can't be $branch." >&2; exit 1 ;;
+esac
+
+if [ "$mode" = print ]; then
+    echo "Branch: $branch"
+    echo
+    printf '%s\n' "$card"
+    exit 0
+fi
+
+if [ -n "$(git status --porcelain)" ]; then
+    echo "handoff: the working tree has uncommitted changes; commit or stash them first." >&2
+    git status --short >&2
+    exit 1
+fi
+
+git fetch --quiet origin
+if git show-ref --verify --quiet "refs/heads/$branch"; then
+    git switch "$branch"
+elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+    git switch --track "origin/$branch"
+else
+    default="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
+    git switch -c "$branch" "$default"
+fi
+
+# Keep a copy of the card for reference, outside the repo.
+card_file="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue.md"
+printf '%s\n' "$card" > "$card_file"
+
+prompt="You are the executor for issue #$issue. Read AGENTS.md first, then follow this task card exactly. You are on branch $branch. Change only the files the card lists. Run the commands it gives, focused tests first. Follow its stop rules: if an unexpected test fails twice, a change needs a file not on the card, or the same step fails three times, stop and report what happened instead of working around it. When done, commit, push the branch, and open a PR with gh that names every test you edited.
+
+$card"
+
+echo "Branch $branch; card saved to $card_file"
+echo "Model: $(jq -r '.model' "$HOME/.config/opencode/opencode.json" 2>/dev/null || echo default)"
+if [ "$mode" = run ]; then
+    exec opencode run --title "handoff #$issue" "$prompt"
+else
+    exec opencode --prompt "$prompt"
+fi

@@ -1,0 +1,48 @@
+# Domains the container may reach. Everything else is blocked.
+#
+# One domain per line; '#' starts a comment. Each domain is resolved to its
+# current IPs when the firewall starts, so subdomains are NOT included: list
+# each host you need. GitHub's published IP ranges and Ollama on the Mac
+# (host.docker.internal:11434) are always allowed and don't belong here.
+#
+# To add a domain for this container only: `allow docs.example.com`.
+# To add it for good: add it here, commit, and rebuild the container.
+
+# Claude Code (https://code.claude.com/docs/en/network-config)
+api.anthropic.com
+statsig.anthropic.com
+sentry.io
+# Subscription sign-in (Claude Pro). The login page opens in the Mac's
+# browser; the CLI exchanges the code with these.
+claude.ai
+claude.com
+platform.claude.com
+
+# Codex CLI on the ChatGPT plan. API, sign-in (including device-code
+# login), and the ChatGPT backend Codex talks to on a ChatGPT login.
+api.openai.com
+auth.openai.com
+chatgpt.com
+
+# opencode: its site and the model catalog it loads at startup.
+opencode.ai
+models.dev
+# Web search through Exa (opencode calls https://mcp.exa.ai/mcp).
+api.exa.ai
+mcp.exa.ai
+
+# Package registries
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+
+# Docs sites for web research
+developer.mozilla.org
+docs.python.org
+nodejs.org
+
+# VS Code installs and updates its extensions in the container
+# (from the reference firewall).
+marketplace.visualstudio.com
+vscode.blob.core.windows.net
+update.code.visualstudio.com

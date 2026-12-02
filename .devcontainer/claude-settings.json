@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "forceLoginMethod": "claudeai",
+  "permissions": {
+    "deny": [
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main)",
+      "Bash(git push *:main *)",
+      "Bash(git push *:refs/heads/main*)",
+      "Bash(git push * master)",
+      "Bash(git push * master *)",
+      "Bash(git push *:master*)",
+      "Bash(git push upstream*)",
+      "Bash(git push * upstream*)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(git push *--no-verify*)",
+      "Bash(git push *--delete*)",
+      "Bash(git *core.hooksPath*)",
+      "Bash(git branch -D main*)",
+      "Bash(git branch * -D main*)",
+      "Bash(git branch -D master*)",
+      "Bash(gh repo delete*)",
+      "Bash(gh api *DELETE*)",
+      "Bash(gh pr merge*)",
+      "Bash(allow *)",
+      "Bash(sudo *)",
+      "Edit(//etc/**)",
+      "Edit(//home/node/.config/opencode/**)"
+    ]
+  }
+}

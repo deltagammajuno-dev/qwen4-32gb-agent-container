@@ -1,0 +1,222 @@
+#!/bin/bash
+# verify: check that the container works and is locked down as planned.
+#
+#   verify                      every check except the GitHub PR round trip
+#   verify --repo owner/repo    also push a test branch to owner/repo, open a
+#                               draft PR, then close it and delete the branch
+#   verify --quick              skip the slow local-model smoke tests
+#
+# Prints PASS, FAIL, WARN or SKIP for each check; exits 1 if any check failed.
+set -uo pipefail
+
+repo="${VERIFY_REPO:-}"
+quick=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) repo="${2:-}"; shift 2 ;;
+        --quick) quick=1; shift ;;
+        -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Usage: verify [--quick] [--repo owner/repo]" >&2; exit 2 ;;
+    esac
+done
+
+OLLAMA="${OLLAMA_HOST:-http://host.docker.internal:11434}"
+MODELS=("qwen3.8:27b" "qwen3-coder:30b")
+failures=0
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+pass() { printf '  \033[32mPASS\033[0m  %s\n' "$*"; }
+fail() { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; failures=$((failures + 1)); }
+warn() { printf '  \033[33mWARN\033[0m  %s\n' "$*"; }
+skip() { printf '  \033[90mSKIP\033[0m  %s\n' "$*"; }
+section() { printf '\n%s\n' "$*"; }
+
+section "Tools"
+for tool in claude codex opencode gh git node; do
+    if v="$("$tool" --version 2>/dev/null | head -n1)"; then
+        pass "$tool $v"
+    else
+        fail "$tool is not installed or doesn't run"
+    fi
+done
+
+section "Firewall"
+if curl -s --connect-timeout 5 -o /dev/null https://example.com; then
+    fail "https://example.com is reachable; it should be blocked"
+else
+    pass "https://example.com is blocked"
+fi
+if curl -s --connect-timeout 5 -o /dev/null https://api.github.com/zen; then
+    pass "https://api.github.com is reachable"
+else
+    fail "https://api.github.com is not reachable"
+fi
+for url in https://api.anthropic.com https://chatgpt.com https://registry.npmjs.org; do
+    if curl -s --connect-timeout 5 -o /dev/null "$url"; then
+        pass "$url is reachable"
+    else
+        fail "$url is not reachable (check the allowlist, or rerun: sudo init-firewall.sh)"
+    fi
+done
+
+section "Ollama on the Mac"
+if tags="$(curl -s --connect-timeout 5 "$OLLAMA/api/tags")" && [ -n "$tags" ]; then
+    pass "$OLLAMA/api/tags answers"
+    for m in "${MODELS[@]}"; do
+        if printf '%s' "$tags" | jq -e --arg m "$m" '.models[] | select(.name == $m or .model == $m)' >/dev/null; then
+            pass "model $m is pulled"
+        else
+            fail "model $m is missing; on the Mac run: ollama pull $m"
+        fi
+    done
+else
+    fail "can't reach Ollama at $OLLAMA (is the Ollama app running on the Mac?)"
+fi
+
+section "Tool calling on the local models"
+if [ "$quick" -eq 1 ]; then
+    skip "smoke tests (--quick)"
+else
+    for m in "${MODELS[@]}"; do
+        dir="$work/smoke-${m//[:.]/-}"
+        mkdir -p "$dir"
+        echo "        asking $m to create a file (the first run loads the model; can take minutes)..."
+        ( cd "$dir" && timeout 900 opencode run --standalone --auto --archived -m "local/$m" \
+            "Create a file named smoke.txt in the current directory containing exactly the word ok. Use your file writing tool to create it; do not just describe it." \
+            > "$dir.log" 2>&1 )
+        if [ -f "$dir/smoke.txt" ] && grep -qi 'ok' "$dir/smoke.txt"; then
+            pass "$m created the file with a tool call"
+        else
+            fail "$m did not create the file; its output: $(tail -n 5 "$dir.log" | tr '\n' ' ' | cut -c1-300)"
+        fi
+    done
+fi
+
+section "Git guards"
+hooks_path="$(git config --get core.hooksPath || true)"
+if [ "$hooks_path" = "/etc/git-hooks" ] && [ -x /etc/git-hooks/pre-push ]; then
+    pass "pre-push guard is enabled for every repo (core.hooksPath=$hooks_path)"
+else
+    fail "core.hooksPath is '$hooks_path', expected /etc/git-hooks"
+fi
+(
+    cd "$work" && git init -q --bare remote.git && git init -q -b main guard && cd guard &&
+    git remote add origin ../remote.git &&
+    git -c user.name=verify -c user.email=verify@localhost commit -q --allow-empty -m test
+) >/dev/null 2>&1
+if (cd "$work/guard" && git push -q origin main) >/dev/null 2>&1; then
+    fail "the pre-push hook let 'git push origin main' through"
+else
+    pass "the pre-push hook refuses 'git push origin main'"
+fi
+for d in /workspace/*/; do
+    [ -d "$d/.git" ] || continue
+    if lh="$(git -C "$d" config --local --get core.hooksPath)"; then
+        warn "$(basename "$d") sets core.hooksPath=$lh, which bypasses the pre-push guard"
+    fi
+done
+if [ -f /etc/claude-code/managed-settings.json ] &&
+    jq -e '.permissions.deny | length > 0' /etc/claude-code/managed-settings.json >/dev/null; then
+    pass "Claude Code deny rules are installed as managed settings"
+else
+    fail "/etc/claude-code/managed-settings.json is missing or has no deny rules"
+fi
+
+section "GitHub"
+if gh auth status >/dev/null 2>&1; then
+    pass "gh is signed in as $(gh api user --jq .login 2>/dev/null)"
+else
+    fail "gh is not signed in; run: gh auth login --with-token"
+fi
+if [ -z "$repo" ]; then
+    skip "PR round trip (run: verify --repo owner/repo, on a repo the token can write to)"
+elif ! gh auth status >/dev/null 2>&1; then
+    skip "PR round trip (gh is not signed in)"
+else
+    branch="verify/code-container-$(date +%Y%m%d-%H%M%S)"
+    if ! gh repo clone "$repo" "$work/pr" -- --depth 1 -q >/dev/null 2>&1; then
+        fail "couldn't clone $repo"
+    else
+        (
+            cd "$work/pr" &&
+            git switch -q -c "$branch" &&
+            git -c user.name="$(git config user.name || echo verify)" \
+                -c user.email="$(git config user.email || echo verify@localhost)" \
+                commit -q --allow-empty -m "verify: test branch (will be deleted)" &&
+            git push -q origin "$branch"
+        ) > "$work/pr.log" 2>&1
+        if [ $? -ne 0 ]; then
+            fail "couldn't push a test branch to $repo: $(tail -n 3 "$work/pr.log" | tr '\n' ' ')"
+        elif url="$(cd "$work/pr" && gh pr create --draft --head "$branch" \
+                --title "verify: code-container test PR (closing)" \
+                --body "Opened and closed by the container's verify command." 2>"$work/pr.err")"; then
+            pass "gh pr create works ($url)"
+            if gh pr close "$url" --delete-branch >/dev/null 2>&1; then
+                pass "test PR closed and branch deleted"
+            else
+                warn "couldn't close $url; close it and delete $branch by hand"
+            fi
+        else
+            fail "gh pr create failed: $(head -n 3 "$work/pr.err" | tr '\n' ' ')"
+            (cd "$work/pr" && git push -q origin --delete "$branch") >/dev/null 2>&1 ||
+                warn "couldn't delete test branch $branch on $repo"
+        fi
+    fi
+fi
+
+section "Isolation from the Mac"
+host_mounts="$(grep -E 'virtiofs|fakeowner|grpcfuse|osxfs|fuse\.|/Users/|/host_mnt|/run/host_mark' /proc/mounts \
+    | grep -vE ' /(proc|sys|dev)(/| )' || true)"
+if [ -z "$host_mounts" ] && [ ! -e /Users ]; then
+    pass "no folders from the Mac are mounted"
+else
+    fail "something from the Mac is mounted: $(printf '%s' "$host_mounts" | awk '{print $2}' | tr '\n' ' ')"
+fi
+helpers="$(git config --get-all credential.helper 2>/dev/null | tr '\n' ' ')"
+if printf '%s' "$helpers" | grep -qiE 'vscode|remote-containers'; then
+    fail "git uses VS Code's credential helper, which hands out the Mac's GitHub login (README: Configure VS Code)"
+else
+    pass "git doesn't borrow the Mac's credentials (helpers: ${helpers:-none})"
+fi
+if jq -e '.credsStore // .credStore // empty' "$HOME/.docker/config.json" >/dev/null 2>&1; then
+    fail "Docker uses a credential helper from the Mac (~/.docker/config.json; README step 2)"
+else
+    pass "Docker doesn't borrow the Mac's credentials"
+fi
+if [ -n "${SSH_AUTH_SOCK:-}" ] && ssh-add -l >/dev/null 2>&1; then
+    fail "the Mac's SSH agent is forwarded into the container (README: Configure VS Code)"
+else
+    pass "no SSH agent from the Mac"
+fi
+
+section "Subscriptions, not API keys"
+leaked=""
+for var in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY; do
+    [ -n "${!var:-}" ] && leaked+="$var "
+    # A fresh login shell, as an agent would get.
+    if [ -n "$(zsh -lc "printenv $var" 2>/dev/null)" ]; then leaked+="$var(zsh) "; fi
+done
+if [ -z "$leaked" ]; then
+    pass "no ANTHROPIC_API_KEY or OPENAI_API_KEY is set"
+else
+    fail "API keys are set: $leaked"
+fi
+if jq -e '.forceLoginMethod == "claudeai"' /etc/claude-code/managed-settings.json >/dev/null 2>&1; then
+    pass "Claude Code is limited to Claude.ai (subscription) login"
+else
+    fail "Claude Code's forceLoginMethod isn't claudeai"
+fi
+if grep -qE '^forced_login_method *= *"chatgpt"' "$HOME/.codex/config.toml" 2>/dev/null; then
+    pass "Codex is limited to ChatGPT login"
+else
+    fail "~/.codex/config.toml doesn't set forced_login_method = \"chatgpt\""
+fi
+
+echo
+if [ "$failures" -eq 0 ]; then
+    echo "All checks passed."
+else
+    echo "$failures check(s) failed."
+    exit 1
+fi

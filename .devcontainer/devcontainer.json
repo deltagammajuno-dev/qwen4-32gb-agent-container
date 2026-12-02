@@ -1,0 +1,79 @@
+// Derived from Anthropic's reference dev container (anthropics/claude-code,
+// .devcontainer/, commit d945a61). Changes from the reference:
+// - build context is the repo root, so the image can include bin/ and templates/
+// - versions are pinned in the Dockerfile, not passed as "latest"
+// - /workspace is a named volume, not a bind mount of the Mac folder
+// - named volumes for each agent's config and sign-in
+// - OLLAMA_HOST points at Ollama on the Mac
+{
+  "name": "code-container",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "..",
+    "args": {
+      "TZ": "${localEnv:TZ:America/Los_Angeles}"
+    }
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW",
+    "--add-host=host.docker.internal:host-gateway"
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "eamodio.gitlens"
+      ],
+      "settings": {
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "esbenp.prettier-vscode",
+        "editor.codeActionsOnSave": {
+          "source.fixAll.eslint": "explicit"
+        },
+        "terminal.integrated.defaultProfile.linux": "zsh",
+        "terminal.integrated.profiles.linux": {
+          "bash": {
+            "path": "bash",
+            "icon": "terminal-bash"
+          },
+          "zsh": {
+            "path": "zsh"
+          }
+        }
+      }
+    }
+  },
+  "remoteUser": "node",
+  "mounts": [
+    "source=code-container-bashhistory-${devcontainerId},target=/commandhistory,type=volume",
+    "source=code-container-claude-${devcontainerId},target=/home/node/.claude,type=volume",
+    "source=code-container-codex-${devcontainerId},target=/home/node/.codex,type=volume",
+    "source=code-container-opencode-config-${devcontainerId},target=/home/node/.config/opencode,type=volume",
+    "source=code-container-opencode-data-${devcontainerId},target=/home/node/.local/share/opencode,type=volume",
+    "source=code-container-gh-${devcontainerId},target=/home/node/.config/gh,type=volume",
+    "source=code-container-allowlist-${devcontainerId},target=/var/lib/code-container,type=volume"
+  ],
+  "containerEnv": {
+    "NODE_OPTIONS": "--max-old-space-size=4096",
+    "CLAUDE_CONFIG_DIR": "/home/node/.claude",
+    "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
+    "OLLAMA_HOST": "http://host.docker.internal:11434",
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  // VS Code forwards the Mac's SSH agent into containers; don't let
+  // terminals and extensions use it. (Its git credential helper is switched
+  // off on the Mac: README step 2.)
+  "remoteEnv": {
+    "SSH_AUTH_SOCK": ""
+  },
+  // Projects are cloned into this volume; nothing from the Mac is mounted.
+  "workspaceMount": "source=code-container-workspace-${devcontainerId},target=/workspace,type=volume",
+  "workspaceFolder": "/workspace",
+  "postCreateCommand": "/usr/local/share/code-container/post-create.sh",
+  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",
+  "waitFor": "postStartCommand"
+}

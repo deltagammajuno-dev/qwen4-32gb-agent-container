@@ -1,0 +1,73 @@
+#!/bin/bash
+# clone owner/repo         clone into /workspace/repo
+# clone --fork owner/repo  fork to the signed-in GitHub account and clone the
+#                          fork; the original becomes the `upstream` remote
+#                          (for the bot-account stage, README step 9)
+#
+# Afterwards it checks the repo for the handoff kit and for anything that
+# would bypass the pre-push guard.
+set -euo pipefail
+
+WORKSPACE=/workspace
+KIT=/usr/local/share/code-container/handoff
+
+usage() {
+    echo "Usage: clone [--fork] owner/repo" >&2
+    exit 1
+}
+
+fork=0
+if [ "${1:-}" = "--fork" ]; then
+    fork=1
+    shift
+fi
+[ $# -eq 1 ] || usage
+spec="$1"
+spec="${spec#https://github.com/}"
+spec="${spec%.git}"
+[[ "$spec" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+name="${spec#*/}"
+dest="$WORKSPACE/$name"
+
+if [ -e "$dest" ]; then
+    echo "clone: $dest already exists." >&2
+    exit 1
+fi
+
+cd "$WORKSPACE"
+if [ "$fork" -eq 1 ]; then
+    # Forks to the account gh is signed in as, clones the fork as `origin`
+    # and adds the original as `upstream`.
+    gh repo fork "$spec" --clone --default-branch-only -- "$name"
+else
+    gh repo clone "$spec" "$name"
+fi
+cd "$dest"
+echo
+echo "Cloned into $dest"
+
+# The pre-push guard is set with `git config --system core.hooksPath`. A repo
+# that sets its own (husky does) silently replaces it.
+if local_hooks="$(git config --local --get core.hooksPath)"; then
+    echo
+    echo "WARNING: this repo sets core.hooksPath=$local_hooks, which bypasses"
+    echo "         the container's pre-push guard (no pushes to main, no force"
+    echo "         pushes). Unset it with: git config --local --unset core.hooksPath"
+fi
+
+if [ ! -d .handoff ]; then
+    echo
+    echo "This repo has no .handoff/ yet, so it isn't set up for handoffs to"
+    echo "the local model. To onboard it, the planner follows .handoff/PLANNER.md."
+    if [ -t 0 ]; then
+        read -r -p "Copy PLANNER.md into .handoff/ now? [y/N] " answer
+        if [[ "$answer" =~ ^[Yy] ]]; then
+            mkdir -p .handoff
+            cp "$KIT/PLANNER.md" .handoff/PLANNER.md
+            echo "Copied. Next: start your planner (claude or codex) here and ask it"
+            echo "to onboard the repo by following .handoff/PLANNER.md."
+        fi
+    else
+        echo "Copy it with: mkdir -p .handoff && cp $KIT/PLANNER.md .handoff/"
+    fi
+fi

@@ -1,0 +1,63 @@
+#!/bin/bash
+# code-container pre-push guard, enabled for every repo through
+# `git config --system core.hooksPath /etc/git-hooks`.
+#
+# Refuses:
+#   - any push to main or master (creating, updating or deleting it)
+#   - force pushes (any update that isn't a fast-forward)
+#   - any push to a remote named "upstream"
+#
+# the maintainer merges PRs on GitHub; agents only push their own branches.
+# A repo's own .git/hooks/pre-push still runs after these checks pass. A repo
+# that sets its own core.hooksPath (husky does) bypasses this guard: `clone`
+# and `verify` warn about that.
+set -euo pipefail
+
+remote_name="${1:-}"
+remote_url="${2:-}"
+zero=0000000000000000000000000000000000000000
+
+fail() {
+    echo "pre-push (code-container): $*" >&2
+    echo "pre-push (code-container): push refused. Push a feature branch and open a PR." >&2
+    exit 1
+}
+
+if [ "$remote_name" = "upstream" ]; then
+    fail "pushing to the 'upstream' remote ($remote_url) is not allowed"
+fi
+
+refs_input="$(cat)"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -n "${remote_ref:-}" ] || continue
+    branch="${remote_ref#refs/heads/}"
+    case "$branch" in
+        main|master)
+            fail "pushing to '$branch' is not allowed" ;;
+    esac
+    # A deleted ref has local sha zero: fine for feature branches.
+    if [ "$local_sha" = "${zero:0:${#local_sha}}" ]; then
+        continue
+    fi
+    # New branch on the remote: nothing to overwrite.
+    if [ "$remote_sha" = "${zero:0:${#remote_sha}}" ]; then
+        continue
+    fi
+    # An update must be a fast-forward. If we don't have the remote commit
+    # locally we can't prove it is one, so refuse rather than guess.
+    if ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+        fail "$remote_ref on the remote has commits you don't have; fetch and rebase or merge first (force pushes are not allowed)"
+    fi
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+        fail "force push to $remote_ref is not allowed (not a fast-forward)"
+    fi
+done <<< "$refs_input"
+
+# Hand over to the repo's own .git/hooks/pre-push, which core.hooksPath
+# would otherwise hide.
+hook="$(git rev-parse --git-common-dir)/hooks/pre-push"
+if [ -x "$hook" ] && [ "$(realpath "$hook")" != "$(realpath "$0")" ]; then
+    exec "$hook" "$@" <<< "$refs_input"
+fi
+exit 0

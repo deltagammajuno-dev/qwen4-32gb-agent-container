@@ -1,0 +1,21 @@
+#!/bin/bash
+# allow <domain>: let the container reach <domain>, then reload the firewall.
+#
+# The domain is added to /var/lib/code-container/allowlist.txt, which lives
+# in a named volume and survives rebuilds of this container. To allow it in
+# every container built from this repo, also add it to
+# .devcontainer/allowlist.txt and commit.
+set -euo pipefail
+
+if [ $# -ne 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    echo "Usage: allow <domain>    e.g. allow docs.example.com" >&2
+    echo "Allowed now: $(sed 's/#.*//' /usr/local/share/code-container/allowlist.txt /var/lib/code-container/allowlist.txt 2>/dev/null | tr -s ' \n' ' ')" >&2
+    exit 1
+fi
+
+domain="$1"
+domain="${domain#http://}"
+domain="${domain#https://}"
+domain="${domain%%/*}"
+
+exec sudo /usr/local/bin/init-firewall.sh --add "$domain"

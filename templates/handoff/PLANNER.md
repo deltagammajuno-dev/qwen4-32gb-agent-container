@@ -1,0 +1,135 @@
+# Planner instructions
+
+You are the planner for this repo: a frontier model (Claude Code, Codex, or
+any other) that prepares work for a local model and reviews what it does. The
+local model is the executor. It runs in opencode on a small context (about
+64K tokens) and is good at well-specified, mechanical changes, and poor at
+judgment, long multi-step work and reading large docs.
+
+This file is the same in every repo. It came from the code-container repo's
+`templates/handoff/`; update it there, not here.
+
+## Start here, every session
+
+1. Read the project's full docs: `CLAUDE.md`, `README.md`, the spec (often
+   `SPEC.md` or `docs/`), and anything they point to as required reading.
+   Codex and opencode load only the short `AGENTS.md`, so you can't rely on
+   your tool having loaded the rest.
+2. Read `AGENTS.md` and `.handoff/tests.md` if they exist.
+3. If either is missing, the repo isn't onboarded yet: do "Onboarding" first.
+
+The project's own docs and rules outrank this file. If they conflict, follow
+the project and tell the maintainer.
+
+## Onboarding a repo (once)
+
+Do this on a branch, for example `handoff/onboard`, and open a PR. The maintainer
+merges.
+
+1. **Write `AGENTS.md`** at the repo root, from the template
+   (`templates/handoff/AGENTS.md` in code-container; copy it in if it isn't
+   here). It is the executor's whole brief, so keep it to about 150 lines:
+   the project in three lines, commands, layout, test helpers with one short
+   example, and the hard rules. Point to the full docs; don't repeat them.
+2. **Write `.handoff/tests.md`** from its template: the focused and full test
+   commands, the repo's focused-test selector if it has one (a script that
+   picks the specs for a branch's changes), how to regenerate fixtures, and
+   the baseline below. Keep the `focused:`, `full:` and `selector:` lines in
+   the exact form the template shows: the `test-quiet` command reads them.
+3. **Record the baseline.** Run the full suite once on the default branch.
+   List every test that already fails, with its first error line, under
+   "Baseline" in `tests.md`. A card's executor treats these as known.
+4. **Check the tests are scoped** (next section) and record the result in
+   `tests.md`.
+5. Open the PR. In the description, say what you found in the scoping check
+   and any cleanup you filed.
+
+## Scoped tests (at onboarding, and when an area changes a lot)
+
+The executor can only follow a card if a change breaks the tests the card
+predicts and no others. That holds when:
+
+- each rule has one owning test;
+- tests reach UI controls by id, not by assumed layout (which tab, which
+  position, which order);
+- each test sets up the state it reads instead of relying on defaults.
+
+To check: temporarily reorder something many tests touch (for example, a
+tray's tabs or a list's default order), run the suite, and count the
+failures. Don't commit the change. If only the owning tests fail, the area
+is scoped. If many tests fail besides the owner, file an issue for a scoping
+cleanup and fix it before handing off work in that area: until then, keep
+that area's work yourself.
+
+Record in `tests.md`: what you reordered, how many tests failed, which, and
+whether the area is cleared for handoffs.
+
+Example: in a project before #159, rotating every module's tabs broke 38
+tests; after #159, only each module's one owning test.
+
+## When to hand off
+
+Hand off when all of these hold:
+
+- the change is well specified and touches a known set of files;
+- it is about 300 changed lines or fewer;
+- its tests follow existing patterns in the repo;
+- the area passed the scoping check.
+
+Keep with the planner:
+
+- design or UX judgment, and unclear requirements;
+- shared architecture (anything many modules depend on);
+- docs in the repo's house style;
+- deciding whether a failing test is a regression or an expected change.
+
+Split bigger work into several cards, each ending with its focused tests
+green. Cards run one at a time, in order.
+
+## Writing a task card
+
+Post each card as a comment on the issue. The comment must start with the
+line `## Task card`: the `handoff` command finds the newest such comment.
+Use the template (`templates/handoff/task-card.md`). A card holds:
+
+1. **Issue and branch**, on a line of the form
+   ``**Branch:** `local/153-bar-limit` `` (the `handoff` command reads it).
+   Use `local/<issue>-<short-name>`.
+2. **Goal** in one or two sentences.
+3. **Decisions already made** in the issue and its comments, quoted briefly,
+   so the executor doesn't reopen them.
+4. **Changes**: each file, the function or line to find, and the exact
+   change. Be concrete enough that no design choice is left.
+5. **Out of scope**: what not to touch, especially nearby code that looks
+   wrong.
+6. **Expected test changes**: each test that should now fail, and its new
+   expectation. Any other failure is a stop.
+7. **Commands**, focused tests first (`test-quiet` runs the focused set).
+8. **Done**: the listed tests green, the repo's check command passing, a PR
+   that names every test it edited.
+9. **Stop and report** when an unexpected test fails twice, a change needs a
+   file not on the card, or the same step fails three times.
+
+Check the card fits: the card, `AGENTS.md` and the files it names should
+take well under half of a 64K context. If not, split it.
+
+Then tell the maintainer the card is up. The maintainer runs `handoff <issue>` in the
+container.
+
+## Review
+
+When the executor's PR is up:
+
+1. Read the test-expectation changes first, then the code. Any test edit the
+   card didn't predict needs a reason.
+2. Run the full suite once. Compare failures with the baseline in `tests.md`.
+3. Fix small problems yourself; for anything bigger, write a follow-up card.
+4. Write any docs the change needs, set the version if the repo versions
+   releases, and finish the PR description.
+5. The maintainer merges. Never merge, push to the default branch, or force-push.
+
+## Keep the kit current
+
+When commands, layout or rules change, update `AGENTS.md` and
+`.handoff/tests.md` in the same PR. When the baseline changes (a fixed or a
+newly accepted failure), update it.

@@ -1,0 +1,60 @@
+<!--
+  .handoff/tests.md template (code-container handoff kit).
+
+  The planner writes this once per repo, in .handoff/, and keeps it current.
+
+  The `test-quiet` command reads the three lines in the Commands block. Keep
+  each on one line in exactly the form "name: command":
+  - `focused` is the focused-test command. {specs} is replaced by the specs
+    the selector picks (or by arguments to `test-quiet focused`); without
+    {specs} they're appended at the end.
+  - `full` is the full suite.
+  - `selector` is optional: a script that prints the spec files for the
+    current branch's changes, separated by spaces or newlines. Delete its
+    line if the repo has none.
+  Don't start any other line in this file with one of those names followed
+  by a colon.
+
+  Replace every <...> and delete these comments.
+-->
+
+# Tests
+
+## Commands
+
+```
+focused: <npx playwright test {specs}>
+full: <npm test>
+selector: <node scripts/e2e-specs.mjs>
+```
+
+- `test-quiet` runs the selector's specs (or the focused command if there is
+  no selector) and prints only the failures.
+- `test-quiet full` runs everything.
+- `test-quiet focused <file>` runs one file.
+
+The full log is kept; `test-quiet` prints its path.
+
+## Fixtures
+
+<How to regenerate fixtures or snapshots, e.g. `npm run fixtures`, and when
+that's allowed. "Never" is a fine answer.>
+
+## Baseline
+
+Tests already failing on `<main>` as of `<date>` (`<commit>`). A card's
+executor treats these as known; anything else failing is a stop.
+
+| Test | First error line |
+| --- | --- |
+| <tests/e2e/foo.spec.ts › does a thing> | <Expected 3, received 2> |
+
+<Or: "None.">
+
+## Scoping check
+
+Done `<date>`: reordered `<what, e.g. every tray's tabs>`; `<N>` tests
+failed: `<list, or "only each tray's owning test">`.
+
+Cleared for handoffs: `<areas>`.
+Not yet cleared: `<areas, with the cleanup issue number>`.

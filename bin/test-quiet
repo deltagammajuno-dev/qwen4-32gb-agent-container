@@ -1,0 +1,158 @@
+#!/bin/bash
+# test-quiet: run the repo's tests and print only what failed.
+#
+#   test-quiet               focused tests: the selector's specs if tests.md
+#                            names a selector, else the focused command
+#   test-quiet full          the full suite
+#   test-quiet focused ARGS  the focused command with ARGS (no selector)
+#
+# Commands come from .handoff/tests.md, from lines of this form (anywhere in
+# the file, in or out of a code block):
+#   focused: npx playwright test {specs}
+#   full: npm test
+#   selector: node scripts/e2e-specs.mjs
+# {specs} is replaced with the selector's output (or ARGS); without it they
+# are appended. The full log is kept; its path is printed at the end.
+set -uo pipefail
+
+LINES_PER_FAILURE="${TEST_QUIET_LINES:-6}"
+MAX_FAILURES="${TEST_QUIET_MAX:-40}"
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+    echo "test-quiet: run this inside a project clone." >&2
+    exit 2
+}
+cd "$root"
+tests_md=.handoff/tests.md
+if [ ! -f "$tests_md" ]; then
+    echo "test-quiet: $root has no $tests_md. The planner writes it when it" >&2
+    echo "            onboards the repo (.handoff/PLANNER.md)." >&2
+    exit 2
+fi
+
+read_cmd() {
+    sed -n -E "s/^[[:space:]>*-]*\`?$1:[[:space:]]*(.*)\$/\\1/p" "$tests_md" \
+        | head -n1 | sed -E 's/`[[:space:]]*$//; s/[[:space:]]+$//'
+}
+focused="$(read_cmd focused)"
+full="$(read_cmd full)"
+selector="$(read_cmd selector)"
+
+with_specs() {
+    # with_specs CMD SPECS...: put SPECS where {specs} is, or at the end.
+    local cmd="$1"; shift
+    local quoted=""
+    local s
+    for s in "$@"; do quoted+=" $(printf '%q' "$s")"; done
+    quoted="${quoted# }"
+    if [[ "$cmd" == *"{specs}"* ]]; then
+        printf '%s' "${cmd//\{specs\}/$quoted}"
+    elif [ -n "$quoted" ]; then
+        printf '%s %s' "$cmd" "$quoted"
+    else
+        printf '%s' "$cmd"
+    fi
+}
+
+mode="${1:-auto}"
+[ $# -gt 0 ] && shift
+case "$mode" in
+    full)
+        [ -n "$full" ] || { echo "test-quiet: $tests_md has no 'full:' line." >&2; exit 2; }
+        cmd="$full" ;;
+    focused)
+        [ -n "$focused" ] || { echo "test-quiet: $tests_md has no 'focused:' line." >&2; exit 2; }
+        cmd="$(with_specs "$focused" "$@")" ;;
+    auto)
+        if [ -n "$selector" ]; then
+            [ -n "$focused" ] || { echo "test-quiet: $tests_md names a selector but no 'focused:' line." >&2; exit 2; }
+            echo "Selecting specs: $selector"
+            if ! specs_out="$(bash -c "$selector")"; then
+                echo "test-quiet: the selector failed: $selector" >&2
+                exit 2
+            fi
+            mapfile -t specs < <(printf '%s\n' "$specs_out" | tr -s ' \t' '\n\n' | grep -v '^$')
+            if [ ${#specs[@]} -eq 0 ]; then
+                echo "The selector chose no specs for this branch's changes; nothing to run."
+                echo "Run 'test-quiet full' to run everything."
+                exit 0
+            fi
+            echo "Specs: ${specs[*]}"
+            cmd="$(with_specs "$focused" "${specs[@]}")"
+        elif [ -n "$focused" ]; then
+            cmd="$(with_specs "$focused")"
+        elif [ -n "$full" ]; then
+            cmd="$full"
+        else
+            echo "test-quiet: $tests_md has no 'focused:' or 'full:' line." >&2
+            exit 2
+        fi ;;
+    -h|--help)
+        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0 ;;
+    *)
+        echo "Usage: test-quiet [full | focused ARGS...]" >&2
+        exit 2 ;;
+esac
+
+log="${TMPDIR:-/tmp}/test-quiet-$(basename "$root")-$mode.log"
+echo "Running: $cmd"
+start=$SECONDS
+NO_COLOR=1 FORCE_COLOR=0 bash -c "$cmd" > "$log" 2>&1
+status=$?
+elapsed=$((SECONDS - start))
+# Strip any colour codes that slipped through.
+sed -i -E 's/\x1B\[[0-9;]*[A-Za-z]//g' "$log" 2>/dev/null || true
+
+if [ "$status" -eq 0 ]; then
+    echo "PASS in ${elapsed}s. Full log: $log"
+    exit 0
+fi
+
+# Pull out each failing test's header line and its first few error lines.
+# Header patterns: Playwright/Mocha "  1) ...", Jest "●", Vitest/others
+# "FAIL"/"×"/"✘", pytest "FAILED"/"ERROR", TAP "not ok", Go "--- FAIL:".
+awk -v per="$LINES_PER_FAILURE" -v max="$MAX_FAILURES" '
+    function is_header(l) {
+        return l ~ /^[[:space:]]*[0-9]+\) / ||
+               l ~ /^[[:space:]]*● / ||
+               l ~ /^[[:space:]]*(FAIL|FAILED|ERROR)[[:space:]:]/ ||
+               l ~ /^[[:space:]]*(×|✘|✗|✖) / ||
+               l ~ /^[[:space:]]*not ok [0-9]+/ ||
+               l ~ /^--- FAIL: /
+    }
+    {
+        if (is_header($0)) {
+            key = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+            if (key in seen) { left = 0; next }
+            seen[key] = 1
+            if (++n > max) { left = 0; next }
+            print ""
+            print $0
+            left = per
+            next
+        }
+        if (left > 0) {
+            if ($0 ~ /^[[:space:]]*$/) next
+            if ($0 ~ /^[[:space:]]+at /) next
+            print "    " $0
+            left--
+        }
+    }
+    END {
+        if (n > max) printf "\n... and %d more failures\n", n - max
+        exit (n == 0)
+    }
+' "$log"
+found=$?
+
+if [ "$found" -ne 0 ]; then
+    echo "No failing test names recognised; last lines of the log:"
+    tail -n 15 "$log" | sed 's/^/    /'
+fi
+
+summary="$(grep -E -i '([0-9]+ (failed|failing|passed|passing|skipped))|^Tests:|^=+ .* in [0-9.]+s' "$log" | tail -n 3)"
+echo
+[ -n "$summary" ] && printf '%s\n' "$summary"
+echo "FAIL (exit $status) in ${elapsed}s. Full log: $log"
+exit "$status"

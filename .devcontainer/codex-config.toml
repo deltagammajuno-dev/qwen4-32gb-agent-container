@@ -1,0 +1,19 @@
+# Codex CLI config, copied to ~/.codex/config.toml when the container is
+# created (only if that file doesn't exist yet). Keys from Codex's config
+# reference: https://developers.openai.com/codex/config-reference
+
+# Sign in with ChatGPT only (the ChatGPT Plus plan), never an API key.
+forced_login_method = "chatgpt"
+
+# Keep the login in ~/.codex/auth.json, which lives in a named volume, so it
+# survives rebuilds. There is no OS keyring in the container.
+cli_auth_credentials_store = "file"
+
+# The version is pinned in the Dockerfile; don't check for updates.
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
