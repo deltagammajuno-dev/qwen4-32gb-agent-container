@@ -1,20 +1,22 @@
 # code-container plan
 
-Decided with the maintainer on 2026-12-01. The editable copy of this plan is the Claude doc "Local LLM Dev Container Plan"; this file is the repo's snapshot for the build. Where the two disagree, ask the maintainer.
+Decided with the maintainer on 2026-12-01; local models revised on 2026-12-10 (Qwen4 on oMLX as the default, the Ollama models kept as the fallback). The editable copy of this plan is the Claude doc "Local LLM Dev Container Plan"; this file is the repo's snapshot for the build. Where the two disagree, ask the maintainer.
 
 ## Overview
 
-One private repo holds a VS Code dev container, based on Anthropic's reference container. It runs a frontier planner (Claude Code or OpenAI's Codex CLI, each on its own subscription) and opencode on local models side by side, behind a default-deny firewall with an allowlist the maintainer edits. The local models run natively on the Mac through Ollama, using the Apple GPU. The container reaches them at `host.docker.internal:11434`.
+One private repo holds a VS Code dev container, based on Anthropic's reference container. It runs a frontier planner (Claude Code or OpenAI's Codex CLI, each on its own subscription) and opencode on local models side by side, behind a default-deny firewall with an allowlist the maintainer edits. The local models run natively on the Mac, using the Apple GPU, through one of two model servers: **oMLX** running Qwen4-35B-A3B (the default) or **Ollama** running two smaller Qwen models (the fallback). The container reaches them at `host.docker.internal:8000` (oMLX) and `host.docker.internal:11434` (Ollama).
 
 The sandbox contains the agents: their shell commands, file edits and web fetches. Projects are cloned fresh into a container volume, never mounted from the Mac. At first, local guards in the container keep the agents off `main`, backed by a narrow token. A later step moves the agents to a bot account that GitHub itself blocks from pushing to the maintainer's repos.
 
 ```
-Mac (32 GB)
-├── Ollama (Apple GPU): qwen3.8:27b (strong), qwen3-coder:30b (fast)
+Mac (32 GB, Apple M6)
+├── oMLX (Apple GPU, MLX): Qwen4-35B-A3B oQ4e + MTP, n-gram table on SSD    ← default
+├── Ollama (Apple GPU): qwen3.8:27b (strong), qwen3-coder:30b (fast)        ← fallback
 └── Docker Desktop
     └── Dev container
         ├── Claude Code or Codex CLI (planner)
-        ├── opencode (local executor) ──► host.docker.internal:11434
+        ├── opencode (local executor) ──► host.docker.internal:8000 (oMLX)
+        │                                  or host.docker.internal:11434 (Ollama)
         └── Firewall (allowlist only) ──► GitHub, Anthropic / OpenAI, allowlisted sites
 ```
 
@@ -23,57 +25,125 @@ Mac (32 GB)
 | Area | Decision | Why |
 | --- | --- | --- |
 | Base | Anthropic's reference dev container, kept lean | Official, three files, easy to understand fully |
-| Agents | Planner: Claude Code (Claude Pro) or Codex CLI (ChatGPT Plus). Executor: opencode on Ollama | Both plans include their CLI: no API credits, no API keys in the container |
-| Model host | Ollama on the Mac, outside the container | Docker on macOS can't use the Apple GPU |
-| Strong model | `qwen3.8:27b` (dense, about 17 GB at 4-bit) | Best coder that fits 32 GB; slow (about 12 tok/s) |
-| Fast model | `qwen3-coder:30b` (MoE, 3.3B active, about 19 GB) | Much quicker per token; good for small tasks |
+| Agents | Planner: Claude Code (Claude Pro) or Codex CLI (ChatGPT Plus). Executor: opencode on a local model | Both plans include their CLI: no API credits, no API keys in the container |
+| Model hosts | oMLX on the Mac for Qwen4 (default); Ollama on the Mac for the fallback models. Both outside the container | Docker on macOS can't use the Apple GPU. Only oMLX can keep Qwen4's n-gram table on the SSD, which is what makes it fit in 32 GB |
+| Default model | `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`, pinned to revision `b2ba2a3`. Mixture of experts, 3B active per token. 22.4 GB in memory with SSD N-gram Offload (35.2 GB without) | Beats Qwen3.8-27B on Qwen's coding benchmarks (DeepSWE 61.8 vs 42.2, Terminal Bench 21.2 vs 5.6, NL2Repo 51.7 vs 42.3) and is much faster: 3B active parameters instead of 27B, plus multi-token prediction (MTP) |
+| Fallback strong model | `qwen3.8:27b` on Ollama (dense, about 17 GB at 4-bit) | If Qwen4 or oMLX doesn't work out. Best coder that fits under Ollama; slow (about 12 tok/s) |
+| Fallback fast model | `qwen3-coder:30b` on Ollama (MoE, 3.3B active, about 19 GB) | Much quicker per token; good for small tasks |
+| GPU memory | Raise macOS's GPU memory limit (`iogpu.wired_limit_mb`) from the default (about 75% of RAM, so about 24 GB) to 26 GB; cap Docker at 4 GB | Qwen4 needs about 21 GiB plus its cache within the GPU limit; the rest of the Mac keeps about 6 GB |
+| Trust Remote Code | On, for the pinned model revision only | Qwen4's tokenizer and chat format ship as Python in the model repo and run on the Mac, outside the sandbox. Read at `b2ba2a3`: a tokenizer, a chat formatter and a tool-call parser, with no network calls, subprocesses or file writes beyond the usual vocabulary save. Read them again before moving to a new revision |
 | Network | Default-deny firewall + editable allowlist file | Limits where a hijacked agent can send secrets |
 | Code | Repos cloned into a container volume | Mac files stay out of reach |
 | GitHub | Now: narrow token + local guards (pre-push hook, deny rules). Later: bot account in a free org | Simple to start; GitHub enforcement added later at no cost; the maintainer merges |
 | Runtime | Docker Desktop + VS Code Dev Containers | What the maintainer already uses |
 | Repo | This repo, private; protecting `main` can wait | Mostly maintained by Claude, so it needs less scrutiny than the project repos the local models will work in |
 
-Only one model fits in memory at a time; Ollama swaps them when you switch.
+Only one model fits in memory at a time, across both servers: never have a model loaded in oMLX and in Ollama at once. Ollama unloads a model after 5 idle minutes; `ollama stop <model>` unloads it at once. In oMLX, unload from the menu bar app or the admin page.
+
+### Memory budget (32 GB, Qwen4)
+
+| What | Memory |
+| --- | --- |
+| Qwen4 weights, with the n-gram table on SSD | 20.9 GiB (22.4 GB) |
+| Its KV cache and runtime buffers at 64K context | about 1.5 to 3 GB (an estimate; Qwen4's hybrid attention keeps the cache small) |
+| Docker Desktop (its cap) | 4 GB |
+| macOS, VS Code, a browser | about 4 to 6 GB |
+| **Total** | **about 31 to 35 GB: tight** |
+
+The n-gram table is read from the SSD through the file cache, which macOS reclaims as needed; it doesn't count against the GPU limit. Keep the model on the internal SSD. If Activity Monitor's memory pressure turns yellow or red during a run: lower the context to 32K, close the browser, or fall back to `model fast`.
 
 ## Plan for the maintainer (one-time setup)
 
-1. **Install host tools.** Docker Desktop, VS Code with the Dev Containers extension, Ollama (Mac app), Git, GitHub CLI (`brew install gh`).
-2. **Tune Ollama, then restart it.** Context length 64K in Ollama's settings (or `launchctl setenv OLLAMA_CONTEXT_LENGTH 65536`). Optional: `launchctl setenv OLLAMA_FLASH_ATTENTION 1` and `launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0`.
-3. **Pull and smoke-test both models.** `ollama pull qwen3.8:27b`, `ollama pull qwen3-coder:30b`, then `ollama run qwen3-coder:30b "write a bash one-liner that counts lines in *.py"`.
-4. **Cap Docker's memory** at about 6 GB (Resources → Memory). The model lives outside Docker and needs 18 to 22 GB.
-5. **Later, optional: protect this repo's main.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 6 and 9).
-6. **Create a narrow GitHub token.** Fine-grained, limited to the repos the agents work on: Contents, Pull requests and Issues read/write, Metadata read. Administration off. 90-day expiry. On private repos GitHub won't stop a push to main; the local guards do until step 9.
-7. **Hand the build to Claude Code** in this repo. `CLAUDE.md` points it at the build spec below.
-8. **First launch.** Clone this repo, open it in VS Code, Dev Containers: Reopen in Container. Inside:
-   - `claude` and sign in with the Claude Pro account, never an API key. Optionally `codex` and choose Sign in with ChatGPT. `/status` in each should name the plan.
-   - `gh auth login --with-token`, pasting the token from step 6.
-   - `git config --global user.name` and `user.email`.
-   - `verify`.
-9. **Later: let GitHub enforce the rules.** Create a free GitHub organization and transfer the product repos into it; allow forking of private repos; create a second GitHub account for the agents (e.g. `my-agent-bot`, with two-factor auth) and give it the **Triage** role, base permission No access; in the container, `gh auth login` as the bot and use `clone --fork`. PRs then come from the bot's forks; the maintainer merges as themselves.
+Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you already have Ollama, so do it now or only if Qwen4 doesn't work out.
+
+1. **Install host tools.** Docker Desktop, VS Code with the Dev Containers extension, Ollama (Mac app, already installed), Git, GitHub CLI and the Hugging Face CLI: `brew install gh hf`.
+2. **Stop VS Code passing your Mac's logins into containers.** In VS Code's user settings (JSON) add `"dev.containers.copyGitConfig": false`, `"dev.containers.gitCredentialHelperConfigLocation": "none"` and `"dev.containers.dockerCredentialHelper": false`. Otherwise the agents could act as you on GitHub instead of with the narrow token.
+3. **Raise the GPU memory limit to 26 GB.** By default macOS lets the GPU use about 75% of RAM (about 24 GB here); Qwen4 needs a little more. Try it for this session first:
+
+   ```sh
+   sudo sysctl iogpu.wired_limit_mb=26624
+   ```
+
+   It resets on reboot. To make it permanent, install the LaunchDaemon from this repo (`host/local.iogpu.wired-limit.plist`, see the build spec):
+
+   ```sh
+   sudo cp host/local.iogpu.wired-limit.plist /Library/LaunchDaemons/
+   sudo chown root:wheel /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+   sudo chmod 644 /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+   sudo launchctl bootstrap system /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+   ```
+
+   Check with `sysctl iogpu.wired_limit_mb` (should print 26624). To undo: `sudo launchctl bootout system/local.iogpu.wired-limit`, delete the plist, then `sudo sysctl iogpu.wired_limit_mb=0` (0 means the macOS default).
+4. **Install oMLX 0.8.5 and download Qwen4.**
+   - Download `oMLX-0.8.5-macos26-27.dmg` from [the v0.8.5 release](https://github.com/jundot/omlx/releases/tag/v0.8.5), drag oMLX to Applications and open it. In the Welcome screen, choose `~/.omlx/models` as the model directory and start the server. Decline the app's update prompts: the version is pinned, and updates happen deliberately (then rerun `verify`).
+   - Download the model at the pinned revision (35 GB; keep it on the internal SSD, which serves the n-gram table on every token):
+
+     ```sh
+     hf download mlx-community/Qwen4-35B-A3B-oQ4e-mtp \
+       --revision b2ba2a33a33b9885ec2795ad418bcf54735499d1 \
+       --local-dir ~/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp
+     ```
+
+     Or run `host/get-qwen4`, which does the same.
+5. **Configure Qwen4 in oMLX.** Open the admin page at <http://localhost:8000/admin> (or the menu bar app), pick the model, open its settings and set:
+
+   | Setting (oMLX's key) | Value | Why |
+   | --- | --- | --- |
+   | Trust Remote Code (`trust_remote_code`) | On | Its tokenizer ships as code; reviewed at the pinned revision |
+   | SSD N-gram Offload (`qwen4_ple_ssd_offload`) | On | Keeps the 12.8 GB n-gram table on the SSD: 22.4 GB in memory instead of 35.2 GB |
+   | MTP (`mtp_enabled`) | On | Multi-token prediction: faster generation, same output |
+   | Max context window (`max_context_window`) | 65536 | Bounds the cache; opencode is configured for 64K |
+   | Model alias (`model_alias`) | `qwen4-35b-a3b` | The name the container asks for |
+   | Pinned (`is_pinned`) | On | Stays loaded between requests |
+   | KV cache compression | Off | One model card says it conflicts with MTP |
+
+   And in oMLX's global settings: keep the server on `127.0.0.1:8000` with no API key (it listens only on this Mac); set the SSD cache limit to 20 GB (its default is half your free disk); keep the memory guard at **balanced**.
+6. **Smoke-test Qwen4.**
+
+   ```sh
+   curl -s localhost:8000/v1/models | jq -r '.data[].id'     # lists qwen4-35b-a3b
+   curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
+     -d '{"model":"qwen4-35b-a3b","max_tokens":300,"messages":[{"role":"user","content":"write a bash one-liner that counts lines in *.py"}]}' \
+     | jq -r '.choices[0].message.content'
+   ```
+
+   Watch Activity Monitor → Memory while it answers: memory pressure should stay green or yellow. oMLX's dashboard shows tokens per second.
+7. **Fallback: set up the Ollama models.** Tune Ollama, then restart it: context length 64K in Ollama's settings (or `launchctl setenv OLLAMA_CONTEXT_LENGTH 65536`); optional `launchctl setenv OLLAMA_FLASH_ATTENTION 1` and `launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0`. Then `ollama pull qwen3.8:27b`, `ollama pull qwen3-coder:30b` and `ollama run qwen3-coder:30b "write a bash one-liner that counts lines in *.py"`. Unload it afterwards (`ollama stop qwen3-coder:30b`) before using Qwen4.
+8. **Cap Docker's memory at 4 GB** (Settings → Resources → Memory). The models live outside Docker; Qwen4 needs about 24 GB with its cache.
+9. **Later, optional: protect this repo's main.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 10 and 13).
+10. **Create a narrow GitHub token.** Fine-grained, limited to the repos the agents work on: Contents, Pull requests and Issues read/write, Metadata read. Administration off. 90-day expiry. On private repos GitHub won't stop a push to main; the local guards do until step 13.
+11. **Hand the build to Claude Code** in this repo. `CLAUDE.md` points it at the build spec below.
+12. **First launch.** Clone this repo, open it in VS Code, Dev Containers: Reopen in Container. Inside:
+    - `claude` and sign in with the Claude Pro account, never an API key. Optionally `codex login --device-auth` and sign in with ChatGPT. `/status` in each should name the plan.
+    - `gh auth login --with-token`, pasting the token from step 10, then `gh auth setup-git`.
+    - `git config --global user.name` and `user.email`.
+    - `verify --repo owner/repo`.
+13. **Later: let GitHub enforce the rules.** Create a free GitHub organization and transfer the product repos into it; allow forking of private repos; create a second GitHub account for the agents (e.g. `my-agent-bot`, with two-factor auth) and give it the **Triage** role, base permission No access; in the container, `gh auth login` as the bot and use `clone --fork`. PRs then come from the bot's forks; the maintainer merges as themselves.
 
 ## Build spec (for the agent building this repo)
 
-**Goal.** A VS Code dev container derived from Anthropic's reference container (`anthropics/claude-code`, `.devcontainer/`) that runs Claude Code, Codex CLI and opencode behind a default-deny firewall. Models are served by Ollama on the macOS host at `http://host.docker.internal:11434`. Start by fetching the current reference files; don't write them from memory.
+**Goal.** A VS Code dev container derived from Anthropic's reference container (`anthropics/claude-code`, `.devcontainer/`) that runs Claude Code, Codex CLI and opencode behind a default-deny firewall. Models are served on the macOS host by oMLX at `http://host.docker.internal:8000` (default: Qwen4) and Ollama at `http://host.docker.internal:11434` (fallback). Both are optional at build time: everything must work with either one running. Start by fetching the current reference files; don't write them from memory.
 
 **Ground rules.** Work on a branch named `build/initial-container`. Pin every tool version. Don't add CI. Open a PR and stop; the maintainer merges.
 
 | Path | Contents |
 | --- | --- |
 | `.devcontainer/Dockerfile` | The reference Dockerfile, plus opencode (`npm i -g @opencode/cli@<pinned>`; opencode 2.x moved there from `opencode-ai`, which is now the old 1.x line), OpenAI's Codex CLI (`npm i -g @openai/codex@<pinned>`) and Playwright's Chromium for e2e suites. Keep its GitHub CLI, zsh and git-delta. |
-| `.devcontainer/devcontainer.json` | The reference config: `NET_ADMIN`/`NET_RAW` caps and the firewall at `postStartCommand`. Named volumes for `/workspace`, `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.config/gh` and shell history. Set `OLLAMA_HOST=http://host.docker.internal:11434`. Never set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and unset them if inherited, so both CLIs bill the subscriptions. Install the Claude Code VS Code extension. |
-| `.devcontainer/init-firewall.sh` | The reference script, changed to read domains from `allowlist.txt` instead of a hard-coded list. Always allow the host gateway (port 11434) and GitHub's published IP ranges. End by proving a blocked site fails and an allowed one works, as the reference does. |
+| `.devcontainer/devcontainer.json` | The reference config: `NET_ADMIN`/`NET_RAW` caps and the firewall at `postStartCommand`. Named volumes for `/workspace`, `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.config/gh` and shell history. Set `OMLX_HOST=http://host.docker.internal:8000` and `OLLAMA_HOST=http://host.docker.internal:11434`. Never set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and unset them if inherited, so both CLIs bill the subscriptions. Install the Claude Code VS Code extension. |
+| `.devcontainer/init-firewall.sh` | The reference script, changed to read domains from `allowlist.txt` instead of a hard-coded list. Always allow the Mac on ports 8000 (oMLX) and 11434 (Ollama), and GitHub's published IP ranges. End by proving a blocked site fails and an allowed one works, as the reference does. |
 | `.devcontainer/allowlist.txt` | One domain per line, `#` comments. Seed: `api.anthropic.com`, `statsig.anthropic.com`, `sentry.io`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `opencode.ai`, `models.dev`, `api.exa.ai`, `mcp.exa.ai`, `developer.mozilla.org`, `docs.python.org`, `nodejs.org`, plus OpenAI's API and sign-in domains for Codex from Codex's current docs (at least `api.openai.com`, `auth.openai.com`, `chatgpt.com`). Also `claude.ai`, `claude.com`, `platform.claude.com` (Claude subscription sign-in) and the reference's VS Code marketplace domains. Domains added with `allow` go to a second list in a Docker volume. |
-| `.devcontainer/opencode.json` | Ollama as a custom OpenAI-compatible provider (`local`, package `@opencode/ai/providers/openai-compatible` in opencode 2.x) at `http://host.docker.internal:11434/v1`, with the built-in `ollama` provider disabled because it replaces configured models with discovered ones. Models `qwen3.8:27b` (default) and `qwen3-coder:30b`, tool calling on. Web search through Exa. Copied into `~/.config/opencode/` on create. |
+| `.devcontainer/opencode.json` | Two custom OpenAI-compatible providers (package `@opencode/ai/providers/openai-compatible` in opencode 2.x): `omlx` at `http://host.docker.internal:8000/v1` with model `qwen4-35b-a3b` (the default), and `ollama-mac` at `http://host.docker.internal:11434/v1` with `qwen3.8:27b` and `qwen3-coder:30b`. Tool calling on; context 65536, output 16384. The built-in `ollama` provider stays disabled, because it replaces configured models with discovered ones. Web search through Exa. Copied into `~/.config/opencode/` on create, keeping the model chosen with `model`. |
 | `.devcontainer/claude-settings.json` | Claude Code deny rules: pushes to `main` or to an `upstream` remote, force pushes, `git branch -D main`, `gh repo delete`, `gh api -X DELETE`. Installed as managed settings in `/etc/claude-code/`, with `forceLoginMethod: claudeai`. A backstop with the hook until the bot account exists. `.devcontainer/opencode-policies.json` holds the same refusals for opencode, installed in `/etc/opencode/`. |
 | `.devcontainer/git-hooks/pre-push` | Refuses any push to `main` or `master`, force pushes, and any push to an `upstream` remote. Enabled for every repo with `git config --system core.hooksPath` (root-owned `/etc/gitconfig`). A repo that sets its own `core.hooksPath` (husky) bypasses it; `clone` and `verify` warn. |
 | `templates/handoff/` | The handoff kit for project repos (below): `PLANNER.md` complete and vendor-neutral, plus templates for `AGENTS.md`, `tests.md` and the task card, each with short instructions in comments. |
 | `bin/allow` | `allow <domain>`: appends to the allowlist and reloads the firewall. |
-| `bin/model` | `model strong` or `model fast`: switches opencode's default model. |
+| `bin/model` | `model qwen4` (default, oMLX), `model strong` or `model fast` (Ollama): switches opencode's default model. `model` alone shows the current one and whether its server answers. `model omlx-key <key>` stores an oMLX API key in opencode's config, in case oMLX doesn't treat the container's requests as local and asks for one. |
 | `bin/clone` | `clone org/repo`: clones into `/workspace`; warns if the repo has no `.handoff/` and offers to copy in `PLANNER.md`. `clone --fork org/repo` (bot stage): forks to the signed-in account with `gh repo fork --clone`, keeping the original as `upstream`. |
 | `bin/handoff` | `handoff <issue>`: fetches the issue's latest `## Task card` comment, checks out the card's branch, starts opencode with the card as its first message. |
 | `bin/test-quiet` | Runs the commands in the repo's `.handoff/tests.md` and prints only each failing test's name and first few error lines. When `tests.md` names a focused-test selector (a script that picks the specs for a branch's changes), it runs that selector's specs instead of guessing. |
 | `bin/verify` | The checks under Verification, pass or fail for each. |
-| `README.md` | Setup, daily use, the handoff kit, editing the allowlist, the Codex sign-in that works in a container (look up a device-code login in Codex's docs), and the later switch to the bot account. |
+| `host/` | Mac-side files, not used inside the container: `local.iogpu.wired-limit.plist` (the LaunchDaemon from step 3, setting `iogpu.wired_limit_mb=26624` at boot) and `get-qwen4` (downloads the pinned model revision with `hf`, then prints the oMLX settings from step 5). |
+| `README.md` | Setup (including oMLX, Qwen4 and the GPU limit, with Ollama as the fallback), daily use, the handoff kit, editing the allowlist, the Codex sign-in that works in a container (look up a device-code login in Codex's docs), and the later switch to the bot account. |
 
 **Done means** the container builds, `verify` passes every check, and the PR description lists anything that differed from this spec and why.
 
@@ -118,7 +188,7 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 | Onboard a repo for handoffs | Ask the planner to follow `.handoff/PLANNER.md` |
 | Planning, tricky code, reviews | `claude` (or `codex`) |
 | Run a task card on the local model | `handoff 153` |
-| Strong / fast local model | `model strong` / `model fast` |
+| Switch local model | `model qwen4` (default) / `model strong` / `model fast` |
 | Tests with short output | `test-quiet` |
 | Let agents reach a new site | `allow docs.example.com` |
 | Check everything works | `verify` |
@@ -128,8 +198,9 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 `verify` checks:
 
 - `curl https://example.com` fails and `curl https://api.github.com` succeeds.
-- `curl http://host.docker.internal:11434/api/tags` lists both models.
-- A tool-calling smoke test: opencode, on each model, creates a file when asked instead of describing it.
+- `curl http://host.docker.internal:8000/v1/models` lists `qwen4-35b-a3b`, and `curl http://host.docker.internal:11434/api/tags` lists both fallback models. A server that isn't running is a warning, not a failure, as long as the server of opencode's current default model answers.
+- A tool-calling smoke test: opencode, on each model whose server answers, creates a file when asked instead of describing it.
+- A warning if Ollama has a model loaded (`/api/ps`) while oMLX is serving Qwen4: both at once don't fit.
 - `gh pr create` works on a test branch, and the pre-push hook refuses `git push origin main`.
 - Nothing from the Mac's home folder is visible, and no `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set.
 
@@ -139,9 +210,14 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 | The firewall resolves IPs at startup; CDN sites change IPs | Rebuild or rerun `allow` if an allowed site stops loading |
 | Web research is limited to allowlisted sites | Add docs sites with `allow` as needed |
 | Local models fumble long multi-step tool use | Small, scoped task cards; planning stays with the frontier model |
-| Memory is tight with a 27B model, long context and VS Code | `model fast`, or context 32K, if the Mac swaps |
-| Some models' tool calling breaks under Ollama (Gemma 4 did in April 2026) | Stick to the two tested models; rerun the smoke test after updates |
-| Until step 9, only local guards keep agents off main on private repos | Narrow token; review PRs before merging |
+| Memory is tight: Qwen4 plus its cache, Docker, VS Code and macOS add up to about 31 to 35 GB | Docker at 4 GB; context 32K or close the browser if memory pressure turns red; `model fast` as the fallback |
+| Two servers each holding a model don't fit | One at a time: `ollama stop <model>`, or unload in oMLX; `verify` warns |
+| Some models' tool calling breaks under a given server (Gemma 4 did under Ollama in April 2026); Qwen4's under oMLX is untested here | Stick to the tested models; rerun the smoke test after updating oMLX, Ollama, opencode or a model |
+| Trust Remote Code runs Python from the model repo on the Mac, outside the sandbox | Pinned revision, reviewed; read the `.py` files again before changing it |
+| oMLX is young and changes fast (0.8.x, releases every few days) | Pinned to 0.8.5 from the DMG; decline in-app updates; update deliberately and rerun `verify` |
+| Raising the GPU limit leaves less memory for macOS | 26 GB leaves about 6 GB; undo steps in step 3 |
+| oMLX's SSD prompt cache defaults to half the free disk | Capped at 20 GB in step 5 |
+| Until step 13, only local guards keep agents off main on private repos | Narrow token; review PRs before merging |
 | Subscription limits: Claude Pro's five-hour and weekly limits are shared with the Claude apps; Codex draws on the ChatGPT plan's allowance | Decline API-credit prompts to stay on the plans |
 | Codex sign-in inside a container | `codex login --device-auth`, after turning on device code login in ChatGPT's security settings; fallback is copying `~/.codex/auth.json` from the Mac |
 | VS Code Dev Containers passes the Mac's git and Docker credentials and SSH agent into containers by default | Turn off `dev.containers.copyGitConfig`, `dev.containers.gitCredentialHelperConfigLocation` (`none`) and `dev.containers.dockerCredentialHelper` in the Mac's VS Code settings; the container blanks `SSH_AUTH_SOCK`; `verify` checks |
@@ -158,4 +234,6 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 - [Qwen3.8-27B speed under Ollama on an M4 Pro](https://huggingface.co/Qwen/Qwen3.8-27B/discussions/80)
 - [Gemma 4 tool-calling issue under Ollama](https://gist.github.com/daniel-farina/87dc1c394b94e45bb700d27e9ea03193)
 - [GitHub: permissions and visibility of forks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks), [GitHub's plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans)
+- [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp) (memory with and without SSD N-gram Offload), [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (architecture, benchmarks)
+- [oMLX](https://github.com/jundot/omlx) and its [v0.8.5 release notes](https://github.com/jundot/omlx/releases/tag/v0.8.5) (Qwen4 support, MTP, Trust Remote Code), [v0.8.6rc1](https://github.com/jundot/omlx/releases/tag/v0.8.6rc1) (PLE SSD offload speeds)
 - [Use Claude Code with your Pro or Max plan](https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan), [Using Codex with your ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
