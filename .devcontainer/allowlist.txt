@@ -11,8 +11,9 @@
 
 # Claude Code (https://code.claude.com/docs/en/network-config)
 api.anthropic.com
-statsig.anthropic.com
 sentry.io
+# statsig.anthropic.com was in the original seed but no longer resolves
+# (checked 2026-12-11); telemetry is off in this container anyway.
 # Subscription sign-in (Claude Pro). The login page opens in the Mac's
 # browser; the CLI exchanges the code with these.
 claude.ai
