@@ -73,6 +73,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
       ```
 
       It downloads `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` at a pinned revision into `~/.omlx/models`, checks that the model's Python code is exactly the code that was reviewed, and prints the settings for step 5. Keep the model on the Mac's internal SSD: oMLX reads part of it from disk on every token.
+   5. Restart oMLX so it picks up the model: `~/.omlx/bin/omlx restart` (or restart the server from the menu bar app). oMLX skips a model it sees mid-download and doesn't look again until it restarts.
 
       Without the script, the same download is:
 
@@ -82,17 +83,18 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
         --local-dir ~/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp
       ```
 
-5. **Configure Qwen4 in oMLX.** Open <http://localhost:8000/admin> (or the oMLX menu bar app), find **Qwen4-35B-A3B-oQ4e-mtp**, open its settings and set:
+5. **Configure Qwen4 in oMLX.** Open <http://localhost:8000/admin> and go to **Settings → Model Settings**. Find the row **Qwen4-35B-A3B-oQ4e-mtp** (if it isn't there, do step 4.5) and click its settings icon (tooltip "Sampling Settings"). The dialog has four sections; set:
 
-   | Setting | Value | Why |
-   | --- | --- | --- |
-   | Trust Remote Code | On | Its tokenizer ships as Python code in the model; `get-qwen4` checked it is the reviewed code |
-   | SSD N-gram Offload | On | Keeps a 12.8 GB table on the SSD: 22.4 GB in memory instead of 35.2 GB |
-   | MTP | On | Generates several tokens at a time: faster, same output |
-   | Max context window | `65536` | Matches opencode's setting and bounds memory |
-   | Model alias | `qwen4-35b-a3b` | The name the container asks for |
-   | Pinned | On | Keeps the model loaded between requests |
-   | KV cache compression | Off | One model card says it conflicts with MTP |
+   | Section | Setting | Value | Why |
+   | --- | --- | --- | --- |
+   | Model Settings | Context Window | `65536` | Matches opencode's setting and bounds memory |
+   | Model Settings | Model Alias | `qwen4-35b-a3b` | The name the container asks for |
+   | Acceleration | Lightning MTP | On (oMLX turns it on for this model) | Generates several tokens at a time: faster, same output |
+   | Memory Saving | SSD N-gram Offload | On | Keeps a 12.8 GB table on the SSD: 22.4 GB in memory instead of 35.2 GB |
+   | Memory Saving | KV cache compression | Off | oMLX won't combine its TurboQuant format with MTP |
+   | Advanced Settings | Trust Remote Code | On | Its tokenizer ships as Python code in the model; `get-qwen4` checked it is the reviewed code |
+
+   Click **Save**. Then, back in the model list, turn on **Pin** for the model, which keeps it loaded between requests.
 
    Then in oMLX's global settings:
    - Keep the server on `127.0.0.1`, port `8000`. It's only reachable from this Mac (and the container).

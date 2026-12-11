@@ -83,8 +83,9 @@ fi
 
 cat <<'EOF'
 
-Done. Next, in oMLX (http://localhost:8000/admin, or the menu bar app), open
-this model's settings and set:
+Done. Next, restart oMLX so it sees the model:  ~/.omlx/bin/omlx restart
+Then in oMLX (http://localhost:8000/admin → Settings → Model Settings), click
+this model's settings icon and set:
 
   Trust Remote Code       On        (trust_remote_code)
   SSD N-gram Offload      On        (qwen4_ple_ssd_offload)

@@ -85,7 +85,8 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
      ```
 
      Or run `host/get-qwen4`, which does the same and also checks that the model's Python files match the reviewed ones (by SHA-256).
-5. **Configure Qwen4 in oMLX.** Open the admin page at <http://localhost:8000/admin> (or the menu bar app), pick the model, open its settings and set:
+   - Restart oMLX (`~/.omlx/bin/omlx restart`) so it picks up the model: it skips a model it sees mid-download and only rescans on restart (found 2026-12-11).
+5. **Configure Qwen4 in oMLX.** Open the admin page at <http://localhost:8000/admin>, go to Settings → Model Settings, and click the model's settings icon ("Sampling Settings"). The dialog's sections are Model Settings, Acceleration, Memory Saving and Advanced Settings; Pin is a toggle in the model list. Set:
 
    | Setting (oMLX's key) | Value | Why |
    | --- | --- | --- |
