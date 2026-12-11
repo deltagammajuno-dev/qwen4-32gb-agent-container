@@ -1,6 +1,6 @@
 # code-container
 
-A VS Code dev container for the maintainer's coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models served by Ollama on the Mac host, behind a default-deny firewall with an editable allowlist.
+A VS Code dev container for the maintainer's coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models served on the Mac host (Qwen4 on oMLX by default, Ollama as the fallback), behind a default-deny firewall with an editable allowlist.
 
 ## Read first
 

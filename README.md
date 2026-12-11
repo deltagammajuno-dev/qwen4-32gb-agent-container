@@ -1,25 +1,31 @@
 # code-container
 
-A VS Code dev container for the maintainer's coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models served by Ollama on the Mac host, behind a default-deny firewall with an editable allowlist.
+A VS Code dev container for the maintainer's coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models running on the Mac's GPU, behind a default-deny firewall with an editable allowlist.
 
 - **Planner:** Claude Code (Claude Pro plan) or Codex CLI (ChatGPT Plus plan). No API keys anywhere.
-- **Executor:** opencode on `qwen3.8:27b` (strong) or `qwen3-coder:30b` (fast), served by Ollama on the Mac's GPU at `host.docker.internal:11434`.
-- **Firewall:** everything outbound is blocked except GitHub, Ollama on the Mac, and the domains in [`.devcontainer/allowlist.txt`](.devcontainer/allowlist.txt).
+- **Executor:** opencode on a local model:
+  - **Qwen4-35B-A3B** on **oMLX** (the default), at `host.docker.internal:8000`;
+  - or, as the fallback, `qwen3.8:27b` (strong) or `qwen3-coder:30b` (fast) on **Ollama**, at `host.docker.internal:11434`.
+- **Firewall:** everything outbound is blocked except GitHub, the two model servers on the Mac, and the domains in [`.devcontainer/allowlist.txt`](.devcontainer/allowlist.txt).
 - **Code:** projects are cloned into a container volume. No folder from the Mac is mounted.
 
 The full plan, and the reasons behind each choice, are in [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Set up a new Mac
 
-Do these once, in order.
+Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback: do it now, or only if Qwen4 doesn't work out.
 
 1. **Install the host tools.**
    - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
    - [VS Code](https://code.visualstudio.com/) and its **Dev Containers** extension
-   - [Ollama](https://ollama.com/download) (the Mac app)
-   - Git and the GitHub CLI: `brew install git gh`
+   - [Ollama](https://ollama.com/download) (the Mac app; for the fallback)
+   - Git, the GitHub CLI and the Hugging Face CLI:
 
-2. **Stop VS Code from passing your Mac's logins into containers.** By default, Dev Containers hands the container your Mac's git credentials and Docker credentials, which would let the agents act as you on GitHub instead of with the narrow token from step 7. In VS Code: Command Palette → **Preferences: Open User Settings (JSON)**, and add:
+     ```sh
+     brew install git gh hf
+     ```
+
+2. **Stop VS Code from passing your Mac's logins into containers.** By default, Dev Containers hands the container your Mac's git credentials and Docker credentials, which would let the agents act as you on GitHub instead of with the narrow token from step 10. In VS Code: Command Palette → **Preferences: Open User Settings (JSON)**, and add:
 
    ```json
    "dev.containers.copyGitConfig": false,
@@ -29,68 +35,151 @@ Do these once, in order.
 
    These are Mac-side settings; they can't be set from this repo. VS Code also forwards your SSH agent; the container blanks `SSH_AUTH_SOCK` for that, and `verify` checks all of this.
 
-3. **Tune Ollama, then restart it.** Set the context length to 64K in Ollama's settings, or run:
+3. **Raise the GPU memory limit to 26 GB.** By default macOS lets the GPU use about 75% of memory, about 24 GB on a 32 GB Mac. Qwen4 needs a little more. Try it for this session first:
 
    ```sh
-   launchctl setenv OLLAMA_CONTEXT_LENGTH 65536
+   sudo sysctl iogpu.wired_limit_mb=26624
    ```
 
-   Optional, saves memory:
+   That resets when the Mac restarts. To make it permanent, install the small startup file from this repo. In a Terminal on the Mac, in your clone of this repo (step 12 clones it; you can also clone it now with `gh repo clone code-container`):
 
    ```sh
-   launchctl setenv OLLAMA_FLASH_ATTENTION 1
-   launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0
+   sudo cp host/local.iogpu.wired-limit.plist /Library/LaunchDaemons/
+   sudo chown root:wheel /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+   sudo chmod 644 /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+   sudo launchctl bootstrap system /Library/LaunchDaemons/local.iogpu.wired-limit.plist
    ```
 
-   Quit Ollama from the menu bar and open it again.
+   Check it: `sysctl iogpu.wired_limit_mb` should print `26624`.
 
-4. **Pull and smoke-test both models.**
+   To undo it later:
 
    ```sh
-   ollama pull qwen3.8:27b
-   ollama pull qwen3-coder:30b
-   ollama run qwen3-coder:30b "write a bash one-liner that counts lines in *.py"
+   sudo launchctl bootout system/local.iogpu.wired-limit
+   sudo rm /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+   sudo sysctl iogpu.wired_limit_mb=0
    ```
 
-5. **Cap Docker's memory at about 6 GB.** Docker Desktop → Settings → Resources → Memory. The models run outside Docker and need 18 to 22 GB.
+   (`0` means the macOS default.)
 
-6. **Allow device-code sign-in for Codex** (only if you'll use Codex). In ChatGPT's settings, under Security, turn on device code login for Codex (OpenAI's docs say it must be enabled there first). The container signs in to Codex this way (step 9).
+4. **Install oMLX 0.8.5 and download Qwen4.**
+   1. Download `oMLX-0.8.5-macos26-27.dmg` from the [oMLX 0.8.5 release](https://github.com/jundot/omlx/releases/tag/v0.8.5). Open it and drag oMLX to Applications.
+   2. Open oMLX. In its Welcome screen, choose `~/.omlx/models` as the model directory and start the server.
+   3. When oMLX offers an update, decline it. The version is pinned; update deliberately later (see "Updating tools").
+   4. Download the model, about 35 GB. In your clone of this repo:
 
-7. **Create a narrow GitHub token.** GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token:
-   - Repository access: only the repos the agents will work on.
-   - Permissions: Contents, Pull requests and Issues **read and write**; Metadata **read**. Leave Administration and everything else off.
-   - Expiration: 90 days.
+      ```sh
+      host/get-qwen4
+      ```
 
-   Keep the token for step 9. On private repos GitHub won't stop a push to `main`; until step 11, the container's own guards do.
+      It downloads `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` at a pinned revision into `~/.omlx/models`, checks that the model's Python code is exactly the code that was reviewed, and prints the settings for step 5. Keep the model on the Mac's internal SSD: oMLX reads part of it from disk on every token.
 
-8. **Open the container.**
+      Without the script, the same download is:
+
+      ```sh
+      hf download mlx-community/Qwen4-35B-A3B-oQ4e-mtp \
+        --revision b2ba2a33a33b9885ec2795ad418bcf54735499d1 \
+        --local-dir ~/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp
+      ```
+
+5. **Configure Qwen4 in oMLX.** Open <http://localhost:8000/admin> (or the oMLX menu bar app), find **Qwen4-35B-A3B-oQ4e-mtp**, open its settings and set:
+
+   | Setting | Value | Why |
+   | --- | --- | --- |
+   | Trust Remote Code | On | Its tokenizer ships as Python code in the model; `get-qwen4` checked it is the reviewed code |
+   | SSD N-gram Offload | On | Keeps a 12.8 GB table on the SSD: 22.4 GB in memory instead of 35.2 GB |
+   | MTP | On | Generates several tokens at a time: faster, same output |
+   | Max context window | `65536` | Matches opencode's setting and bounds memory |
+   | Model alias | `qwen4-35b-a3b` | The name the container asks for |
+   | Pinned | On | Keeps the model loaded between requests |
+   | KV cache compression | Off | One model card says it conflicts with MTP |
+
+   Then in oMLX's global settings:
+   - Keep the server on `127.0.0.1`, port `8000`, with no API key. It's only reachable from this Mac (and the container).
+   - Set the SSD cache limit to **20 GB**. Its default is half your free disk.
+   - Keep the memory guard at **balanced**.
+
+6. **Smoke-test Qwen4.** In a Terminal on the Mac:
 
    ```sh
-   gh repo clone code-container
-   code code-container
+   curl -s localhost:8000/v1/models | jq -r '.data[].id'
    ```
 
-   In VS Code: Command Palette → **Dev Containers: Reopen in Container**. The first build takes several minutes.
+   It should list `qwen4-35b-a3b`. Then ask it something:
 
-9. **Sign in, inside the container.** Open a terminal in VS Code (it runs in the container) and run:
+   ```sh
+   curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
+     -d '{"model":"qwen4-35b-a3b","max_tokens":300,"messages":[{"role":"user","content":"write a bash one-liner that counts lines in *.py"}]}' \
+     | jq -r '.choices[0].message.content'
+   ```
 
-   1. `claude`, then choose the Claude account login and sign in with your Claude Pro account. Never use an API key. If no browser opens, copy the URL it shows into your Mac's browser and paste the code back. `/status` should name the Pro plan.
-   2. Optional: `codex login --device-auth`. Open the link on your Mac, sign in with ChatGPT, and enter the code. `codex login status` should say ChatGPT.
-   3. `gh auth login --with-token`, then paste the token from step 7 and press Ctrl-D.
-   4. `gh auth setup-git` (lets git push with that token).
-   5. `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
+   The first answer takes longer while the model loads. Keep Activity Monitor → Memory open while it answers: memory pressure should stay green or yellow. oMLX's dashboard shows the speed in tokens per second.
 
-   Your sign-ins live in Docker volumes and survive rebuilds.
+7. **Fallback: set up the Ollama models.** Skip this if Qwen4 works and you don't want a fallback yet.
+   1. Set Ollama's context length to 64K in Ollama's settings, or run:
 
-10. **Check everything works.**
+      ```sh
+      launchctl setenv OLLAMA_CONTEXT_LENGTH 65536
+      ```
 
-    ```sh
-    verify --repo owner/some-repo
-    ```
+      Optional, saves memory:
 
-    Use a repo the token can write to. `verify` opens a draft PR there and closes it straight away. Every line should say PASS. The model checks take a few minutes the first time, while Ollama loads each model. `verify --quick` skips them.
+      ```sh
+      launchctl setenv OLLAMA_FLASH_ATTENTION 1
+      launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0
+      ```
 
-11. **Later, optional: let GitHub enforce the rules** (see "Moving to a bot account" below).
+   2. Quit Ollama from the menu bar and open it again.
+   3. Pull and try the models:
+
+      ```sh
+      ollama pull qwen3.8:27b
+      ollama pull qwen3-coder:30b
+      ollama run qwen3-coder:30b "write a bash one-liner that counts lines in *.py"
+      ```
+
+   4. Unload it before going back to Qwen4: `ollama stop qwen3-coder:30b`. Only one model fits in memory at a time.
+
+8. **Cap Docker's memory at 4 GB.** Docker Desktop → Settings → Resources → Memory. The models run outside Docker; Qwen4 needs about 24 GB of the Mac's 32 GB.
+
+9. **Later, optional: protect this repo's `main`.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 10 and 13).
+
+10. **Create a narrow GitHub token.** GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token:
+    - Repository access: only the repos the agents will work on.
+    - Permissions: Contents, Pull requests and Issues **read and write**; Metadata **read**. Leave Administration and everything else off.
+    - Expiration: 90 days.
+
+    Keep the token for step 12. On private repos GitHub won't stop a push to `main`; until step 13, the container's own guards do.
+
+11. **Hand the build to Claude Code** in this repo. Already done: this README is part of it.
+
+12. **Open the container and sign in.**
+    1. On the Mac:
+
+       ```sh
+       gh repo clone code-container
+       code code-container
+       ```
+
+    2. In VS Code: Command Palette → **Dev Containers: Reopen in Container**. The first build takes several minutes.
+    3. Open a terminal in VS Code (it runs inside the container) and sign in:
+       1. `claude`, then choose the Claude account login and sign in with your Claude Pro account. Never use an API key. If no browser opens, copy the URL it shows into your Mac's browser and paste the code back. `/status` should name the Pro plan.
+       2. Optional: Codex. First turn on device code login for Codex in ChatGPT's security settings. Then `codex login --device-auth`, open the link on your Mac, sign in with ChatGPT and enter the code. `codex login status` should say ChatGPT.
+       3. `gh auth login --with-token`, then paste the token from step 10 and press Ctrl-D.
+       4. `gh auth setup-git` (lets git push with that token).
+       5. `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
+
+       Your sign-ins live in Docker volumes and survive rebuilds.
+    4. Check the local model: `model` should say `qwen4` and that oMLX serves it.
+    5. Check everything:
+
+       ```sh
+       verify --repo owner/some-repo
+       ```
+
+       Use a repo the token can write to: `verify` opens a draft PR there and closes it straight away. Every line should say PASS. The model check takes a few minutes the first time, while the model loads. `verify --quick` skips it. A WARN about Ollama is fine if you skipped step 7.
+
+13. **Later, optional: let GitHub enforce the rules** (see "Moving to a bot account" below).
 
 ## Daily use
 
@@ -100,12 +189,29 @@ Do these once, in order.
 | Onboard a repo for handoffs | Ask the planner to follow `.handoff/PLANNER.md` |
 | Planning, tricky code, reviews | `claude` (or `codex`) |
 | Run a task card on the local model | `handoff 153` |
-| Strong / fast local model | `model strong` / `model fast` |
+| See or switch the local model | `model` / `model qwen4` / `model strong` / `model fast` |
 | Tests with short output | `test-quiet` (`test-quiet full` for everything) |
 | Let agents reach a new site | `allow docs.example.com` |
 | Check everything works | `verify` |
 
-Only one model fits in memory at a time. Ollama swaps them when you switch, which takes a minute.
+## Local models
+
+| `model` name | Model | Server | In memory |
+| --- | --- | --- | --- |
+| `qwen4` (default) | Qwen4-35B-A3B oQ4e, MTP | oMLX | about 22.4 GB plus its cache |
+| `strong` | qwen3.8:27b | Ollama | about 17 GB |
+| `fast` | qwen3-coder:30b | Ollama | about 19 GB |
+
+Only one model fits in memory at a time, across both servers. When you switch:
+
+- **From Qwen4 to an Ollama model:** unload Qwen4 in oMLX first (menu bar app or <http://localhost:8000/admin>), then `model strong` or `model fast` in the container.
+- **From an Ollama model to Qwen4:** on the Mac, `ollama stop <model>` (Ollama also unloads after 5 idle minutes), then `model qwen4`.
+
+`verify` warns if both servers have a model loaded. It tests tool calling on the current model only; to test another, switch with `model` and run `verify` again.
+
+**If the Mac runs short of memory** (Activity Monitor's memory pressure turns red, or everything slows down): close the browser and other large apps, lower Qwen4's max context window in oMLX to `32768`, or switch to `model fast`.
+
+**If oMLX asks for an API key** (the container's requests get "401" or "unauthorized"): set an API key in oMLX's settings, then store it in the container with `model omlx-key <key>`. It's kept across rebuilds.
 
 ## The handoff kit
 
@@ -128,7 +234,7 @@ The flow:
 
 ## Editing the allowlist
 
-The firewall blocks everything outbound except GitHub, Ollama on the Mac, and the domains in the allowlist. Domains are looked up when the firewall starts, so list every host you need (`docs.example.com`, not `example.com`).
+The firewall blocks everything outbound except GitHub, the model servers on the Mac, and the domains in the allowlist. Domains are looked up when the firewall starts, so list every host you need (`docs.example.com`, not `example.com`).
 
 - **For this container:** `allow docs.example.com`. It asks you to type `yes`, adds the domain to a list kept in a Docker volume (it survives rebuilds), and reloads the firewall.
 - **For good:** add the domain to [`.devcontainer/allowlist.txt`](.devcontainer/allowlist.txt), commit, and rebuild the container (Command Palette → **Dev Containers: Rebuild Container**).
@@ -140,7 +246,7 @@ The firewall blocks everything outbound except GitHub, Ollama on the Mac, and th
 
 Codex's normal sign-in opens a browser and waits for a callback on `localhost:1455` inside the container, which the Mac's browser can't reach. Use the device-code login instead:
 
-1. In ChatGPT's security settings, turn on device code login for Codex (step 6).
+1. In ChatGPT's security settings, turn on device code login for Codex.
 2. In the container: `codex login --device-auth`.
 3. Open the link it shows on the Mac, sign in, and enter the code.
 
@@ -152,7 +258,10 @@ The image includes Chromium for Playwright 1.65.2, in `/opt/ms-playwright`. A pr
 
 ## Updating tools
 
-Every version is pinned at the top of [`.devcontainer/Dockerfile`](.devcontainer/Dockerfile). To update, change the version there on a branch, rebuild, run `verify`, and open a PR. Claude Code's and opencode's self-updaters are switched off, so versions change only this way. After updating opencode or Ollama, rerun `verify` to confirm tool calling still works.
+- **Container tools:** every version is pinned at the top of [`.devcontainer/Dockerfile`](.devcontainer/Dockerfile). To update, change the version there on a branch, rebuild, run `verify`, and open a PR. Claude Code's, Codex's and opencode's self-updaters are switched off, so versions change only this way.
+- **oMLX:** pinned to 0.8.5. To update, install the newer DMG, run `verify`, and update the version in `docs/PLAN.md` and this README.
+- **Qwen4:** pinned to one revision in [`host/get-qwen4`](host/get-qwen4). Before moving to a newer revision, read its Python files (they run on the Mac with Trust Remote Code) and update the checksums in the script.
+- After updating oMLX, Ollama, opencode or a model, rerun `verify` to confirm tool calling still works.
 
 ## Moving to a bot account
 
@@ -175,10 +284,11 @@ PRs then come from the bot's forks, and you merge as yourself.
 | `.devcontainer/devcontainer.json` | Volumes, firewall start-up, environment |
 | `.devcontainer/init-firewall.sh` | The default-deny firewall |
 | `.devcontainer/allowlist.txt` | Domains the container may reach |
-| `.devcontainer/opencode.json` | opencode's models (Ollama on the Mac) and web search |
+| `.devcontainer/opencode.json` | opencode's models (oMLX and Ollama on the Mac) and web search |
 | `.devcontainer/opencode-policies.json` | opencode's system policies: the same refusals as Claude Code's |
 | `.devcontainer/claude-settings.json` | Claude Code's managed settings: deny rules, subscription login only |
 | `.devcontainer/codex-config.toml` | Codex's config: ChatGPT login only |
 | `.devcontainer/git-hooks/pre-push` | Refuses pushes to `main`/`master`, force pushes and pushes to `upstream` |
-| `bin/` | `allow`, `clone`, `handoff`, `model`, `test-quiet`, `verify` |
+| `bin/` | `allow`, `clone`, `handoff`, `model`, `test-quiet`, `verify` (run inside the container) |
+| `host/` | Mac-side files: the GPU memory limit startup file and `get-qwen4` |
 | `templates/handoff/` | The handoff kit |

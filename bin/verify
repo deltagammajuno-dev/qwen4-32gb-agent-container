@@ -4,7 +4,11 @@
 #   verify                      every check except the GitHub PR round trip
 #   verify --repo owner/repo    also push a test branch to owner/repo, open a
 #                               draft PR, then close it and delete the branch
-#   verify --quick              skip the slow local-model smoke tests
+#   verify --quick              skip the slow local-model smoke test
+#
+# The tool-calling smoke test runs on opencode's current default model only
+# (two models don't fit in memory together). To test another, switch with
+# `model` and run verify again.
 #
 # Prints PASS, FAIL, WARN or SKIP for each check; exits 1 if any check failed.
 set -uo pipefail
@@ -15,13 +19,18 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --repo) repo="${2:-}"; shift 2 ;;
         --quick) quick=1; shift ;;
-        -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Usage: verify [--quick] [--repo owner/repo]" >&2; exit 2 ;;
     esac
 done
 
+OMLX="${OMLX_HOST:-http://host.docker.internal:8000}"
 OLLAMA="${OLLAMA_HOST:-http://host.docker.internal:11434}"
-MODELS=("qwen3.8:27b" "qwen3-coder:30b")
+OC_CONF="$HOME/.config/opencode/opencode.json"
+QWEN4_ID="qwen4-35b-a3b"
+OLLAMA_MODELS=("qwen3.8:27b" "qwen3-coder:30b")
+default_model="$(jq -r '.model // empty' "$OC_CONF" 2>/dev/null)"
+default_provider="${default_model%%/*}"
 failures=0
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -60,37 +69,70 @@ for url in https://api.anthropic.com https://chatgpt.com https://registry.npmjs.
     fi
 done
 
-section "Ollama on the Mac"
-if tags="$(curl -s --connect-timeout 5 "$OLLAMA/api/tags")" && [ -n "$tags" ]; then
-    pass "$OLLAMA/api/tags answers"
-    for m in "${MODELS[@]}"; do
-        if printf '%s' "$tags" | jq -e --arg m "$m" '.models[] | select(.name == $m or .model == $m)' >/dev/null; then
-            pass "model $m is pulled"
-        else
-            fail "model $m is missing; on the Mac run: ollama pull $m"
-        fi
-    done
+section "Local models (default: ${default_model:-unset})"
+if [ -z "$default_model" ]; then
+    fail "opencode has no default model ($OC_CONF); rebuild the container or run: model qwen4"
+fi
+# Missing pieces of the server opencode currently uses are failures; the other
+# server is optional (the fallback, or the model you're not using).
+need() { if [ "$1" = "$default_provider" ]; then fail "$2"; else warn "$2 (not the current model, so optional)"; fi; }
+
+omlx_up=0
+omlx_key="$(jq -r '.providers.omlx.settings.apiKey // "local"' "$OC_CONF" 2>/dev/null || echo local)"
+if ids="$(curl -s --connect-timeout 5 -H "Authorization: Bearer $omlx_key" "$OMLX/v1/models" | jq -r '.data[].id' 2>/dev/null)" && [ -n "$ids" ]; then
+    omlx_up=1
+    pass "oMLX answers at $OMLX"
+    if printf '%s\n' "$ids" | grep -qxF "$QWEN4_ID"; then
+        pass "oMLX serves $QWEN4_ID"
+    else
+        need omlx "oMLX doesn't list $QWEN4_ID (set the model alias in oMLX, README step 5); it lists: $(printf '%s ' $ids)"
+    fi
 else
-    fail "can't reach Ollama at $OLLAMA (is the Ollama app running on the Mac?)"
+    need omlx "can't reach oMLX at $OMLX (is the oMLX app running on the Mac? If it wants an API key: model omlx-key <key>)"
 fi
 
-section "Tool calling on the local models"
-if [ "$quick" -eq 1 ]; then
-    skip "smoke tests (--quick)"
-else
-    for m in "${MODELS[@]}"; do
-        dir="$work/smoke-${m//[:.]/-}"
-        mkdir -p "$dir"
-        echo "        asking $m to create a file (the first run loads the model; can take minutes)..."
-        ( cd "$dir" && timeout 900 opencode run --standalone --auto --archived -m "local/$m" \
-            "Create a file named smoke.txt in the current directory containing exactly the word ok. Use your file writing tool to create it; do not just describe it." \
-            > "$dir.log" 2>&1 )
-        if [ -f "$dir/smoke.txt" ] && grep -qi 'ok' "$dir/smoke.txt"; then
-            pass "$m created the file with a tool call"
+ollama_up=0
+if tags="$(curl -s --connect-timeout 5 "$OLLAMA/api/tags")" && [ -n "$tags" ]; then
+    ollama_up=1
+    pass "Ollama answers at $OLLAMA"
+    for m in "${OLLAMA_MODELS[@]}"; do
+        if printf '%s' "$tags" | jq -e --arg m "$m" '.models[] | select(.name == $m or .model == $m)' >/dev/null; then
+            pass "Ollama has $m"
+        elif [ "$default_model" = "ollama-mac/$m" ]; then
+            fail "Ollama doesn't have $m; on the Mac run: ollama pull $m"
         else
-            fail "$m did not create the file; its output: $(tail -n 5 "$dir.log" | tr '\n' ' ' | cut -c1-300)"
+            warn "Ollama doesn't have $m (fallback; on the Mac: ollama pull $m)"
         fi
     done
+else
+    need ollama-mac "can't reach Ollama at $OLLAMA (is the Ollama app running on the Mac?)"
+fi
+
+if [ "$omlx_up" -eq 1 ] && [ "$ollama_up" -eq 1 ]; then
+    loaded="$(curl -s --connect-timeout 5 "$OLLAMA/api/ps" | jq -r '.models[]?.name' 2>/dev/null | tr '\n' ' ')"
+    if [ -n "${loaded// /}" ] && [ "$default_provider" = "omlx" ]; then
+        warn "Ollama has $loaded loaded while you use Qwen4 on oMLX; both don't fit in memory. On the Mac: ollama stop <model>"
+    fi
+fi
+
+section "Tool calling on the default model"
+if [ "$quick" -eq 1 ]; then
+    skip "smoke test (--quick)"
+elif [ -z "$default_model" ]; then
+    skip "smoke test (no default model)"
+else
+    dir="$work/smoke"
+    mkdir -p "$dir"
+    echo "        asking $default_model to create a file (the first run loads the model; can take minutes)..."
+    ( cd "$dir" && timeout 900 opencode run --standalone --auto --archived -m "$default_model" \
+        "Create a file named smoke.txt in the current directory containing exactly the word ok. Use your file writing tool to create it; do not just describe it." \
+        > "$dir.log" 2>&1 )
+    if [ -f "$dir/smoke.txt" ] && grep -qi 'ok' "$dir/smoke.txt"; then
+        pass "$default_model created the file with a tool call"
+    else
+        fail "$default_model did not create the file; its output: $(tail -n 5 "$dir.log" | tr '\n' ' ' | cut -c1-300)"
+    fi
+    echo "        (to test another model: model strong|fast|qwen4, then verify again)"
 fi
 
 section "Git guards"

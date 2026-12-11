@@ -10,9 +10,10 @@
 #   partway leaves the network closed rather than open.
 # - A domain that doesn't resolve is skipped with a warning instead of
 #   aborting the whole firewall.
-# - The host is reachable only on Ollama's port (11434), not the whole host
-#   network, and outbound SSH is no longer open to every address (GitHub's
-#   ranges are allowed on all ports, which covers git over SSH).
+# - The Mac is reachable only on the model servers' ports (oMLX 8000,
+#   Ollama 11434), not the whole host network, and outbound SSH is no longer
+#   open to every address (GitHub's ranges are allowed on all ports, which
+#   covers git over SSH).
 # - IPv6 egress is dropped, so it can't bypass the IPv4 rules.
 # - `--add <domain>` appends to the local allowlist (after a typed
 #   confirmation on a terminal) and rebuilds the rules.
@@ -24,7 +25,8 @@ IFS=$'\n\t'       # Stricter word splitting
 
 SEED_LIST=/usr/local/share/code-container/allowlist.txt
 LOCAL_LIST=/var/lib/code-container/allowlist.txt
-OLLAMA_PORT=11434
+# Model servers on the Mac: oMLX (Qwen4, the default) and Ollama (fallback).
+MODEL_PORTS=(8000 11434)
 DOMAIN_RE='^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$'
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -126,20 +128,22 @@ fi
 HOST_NETWORK=$(echo "$HOST_IP" | sed "s/\.[0-9]*$/.0\/24/")
 echo "Host network detected as: $HOST_NETWORK"
 # Inbound from the host network (VS Code, port forwarding). Outbound to it is
-# not opened: only Ollama on the Mac, below.
+# not opened: only the model servers on the Mac, below.
 iptables -A INPUT -s "$HOST_NETWORK" -j ACCEPT
 
-# code-container: Ollama on the Mac, port 11434 only. On Docker Desktop
-# host.docker.internal is not the default gateway, so resolve it.
-OLLAMA_IPS=$(getent ahostsv4 host.docker.internal | awk '{print $1}' | sort -u || true)
-if [ -z "$OLLAMA_IPS" ]; then
-    echo "WARNING: host.docker.internal doesn't resolve; using the gateway $HOST_IP for Ollama"
-    OLLAMA_IPS="$HOST_IP"
+# code-container: the model servers on the Mac, on their ports only. On
+# Docker Desktop host.docker.internal is not the default gateway, so resolve it.
+MAC_IPS=$(getent ahostsv4 host.docker.internal | awk '{print $1}' | sort -u || true)
+if [ -z "$MAC_IPS" ]; then
+    echo "WARNING: host.docker.internal doesn't resolve; using the gateway $HOST_IP for the model servers"
+    MAC_IPS="$HOST_IP"
 fi
 while read -r ip; do
-    echo "Allowing Ollama at $ip:$OLLAMA_PORT"
-    iptables -A OUTPUT -p tcp -d "$ip" --dport "$OLLAMA_PORT" -j ACCEPT
-done <<< "$OLLAMA_IPS"
+    for port in "${MODEL_PORTS[@]}"; do
+        echo "Allowing the Mac's model server at $ip:$port"
+        iptables -A OUTPUT -p tcp -d "$ip" --dport "$port" -j ACCEPT
+    done
+done <<< "$MAC_IPS"
 
 # Then allow only specific outbound traffic to allowed domains
 iptables -A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT

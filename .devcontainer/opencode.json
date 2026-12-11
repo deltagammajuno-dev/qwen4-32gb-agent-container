@@ -1,21 +1,37 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "local/qwen3.8:27b",
+  "model": "omlx/qwen4-35b-a3b",
   "providers": {
-    "local": {
-      "name": "Ollama on the Mac",
+    "omlx": {
+      "name": "oMLX on the Mac",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "http://host.docker.internal:11434/v1"
+        "baseURL": "http://host.docker.internal:8000/v1",
+        "apiKey": "local"
+      },
+      "models": {
+        "qwen4-35b-a3b": {
+          "name": "Qwen4 35B-A3B (default)",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+          "limit": { "context": 65536, "output": 16384 }
+        }
+      }
+    },
+    "ollama-mac": {
+      "name": "Ollama on the Mac (fallback)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://host.docker.internal:11434/v1",
+        "apiKey": "local"
       },
       "models": {
         "qwen3.8:27b": {
-          "name": "Qwen3.8 27B (strong)",
+          "name": "Qwen3.8 27B (fallback, strong)",
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
           "limit": { "context": 65536, "output": 16384 }
         },
         "qwen3-coder:30b": {
-          "name": "Qwen3 Coder 30B (fast)",
+          "name": "Qwen3 Coder 30B (fallback, fast)",
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
           "limit": { "context": 65536, "output": 16384 }
         }

@@ -2,8 +2,9 @@
 #
 # One domain per line; '#' starts a comment. Each domain is resolved to its
 # current IPs when the firewall starts, so subdomains are NOT included: list
-# each host you need. GitHub's published IP ranges and Ollama on the Mac
-# (host.docker.internal:11434) are always allowed and don't belong here.
+# each host you need. GitHub's published IP ranges and the model servers on
+# the Mac (host.docker.internal ports 8000 for oMLX and 11434 for Ollama) are
+# always allowed and don't belong here.
 #
 # To add a domain for this container only: `allow docs.example.com`.
 # To add it for good: add it here, commit, and rebuild the container.

@@ -84,7 +84,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
        --local-dir ~/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp
      ```
 
-     Or run `host/get-qwen4`, which does the same.
+     Or run `host/get-qwen4`, which does the same and also checks that the model's Python files match the reviewed ones (by SHA-256).
 5. **Configure Qwen4 in oMLX.** Open the admin page at <http://localhost:8000/admin> (or the menu bar app), pick the model, open its settings and set:
 
    | Setting (oMLX's key) | Value | Why |
@@ -142,7 +142,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
 | `bin/handoff` | `handoff <issue>`: fetches the issue's latest `## Task card` comment, checks out the card's branch, starts opencode with the card as its first message. |
 | `bin/test-quiet` | Runs the commands in the repo's `.handoff/tests.md` and prints only each failing test's name and first few error lines. When `tests.md` names a focused-test selector (a script that picks the specs for a branch's changes), it runs that selector's specs instead of guessing. |
 | `bin/verify` | The checks under Verification, pass or fail for each. |
-| `host/` | Mac-side files, not used inside the container: `local.iogpu.wired-limit.plist` (the LaunchDaemon from step 3, setting `iogpu.wired_limit_mb=26624` at boot) and `get-qwen4` (downloads the pinned model revision with `hf`, then prints the oMLX settings from step 5). |
+| `host/` | Mac-side files, not used inside the container: `local.iogpu.wired-limit.plist` (the LaunchDaemon from step 3, setting `iogpu.wired_limit_mb=26624` at boot) and `get-qwen4` (downloads the pinned model revision with `hf`, checks the model's Python files against the reviewed SHA-256 checksums, then prints the oMLX settings from step 5). |
 | `README.md` | Setup (including oMLX, Qwen4 and the GPU limit, with Ollama as the fallback), daily use, the handoff kit, editing the allowlist, the Codex sign-in that works in a container (look up a device-code login in Codex's docs), and the later switch to the bot account. |
 
 **Done means** the container builds, `verify` passes every check, and the PR description lists anything that differed from this spec and why.
@@ -199,7 +199,7 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 
 - `curl https://example.com` fails and `curl https://api.github.com` succeeds.
 - `curl http://host.docker.internal:8000/v1/models` lists `qwen4-35b-a3b`, and `curl http://host.docker.internal:11434/api/tags` lists both fallback models. A server that isn't running is a warning, not a failure, as long as the server of opencode's current default model answers.
-- A tool-calling smoke test: opencode, on each model whose server answers, creates a file when asked instead of describing it.
+- A tool-calling smoke test: opencode, on its current default model, creates a file when asked instead of describing it. Only the current model is tested, because two models don't fit in memory together; to test another, switch with `model` and rerun `verify`.
 - A warning if Ollama has a model loaded (`/api/ps`) while oMLX is serving Qwen4: both at once don't fit.
 - `gh pr create` works on a test branch, and the pre-push hook refuses `git push origin main`.
 - Nothing from the Mac's home folder is visible, and no `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set.

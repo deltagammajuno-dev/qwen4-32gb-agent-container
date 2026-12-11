@@ -6,20 +6,27 @@ set -euo pipefail
 SHARE=/usr/local/share/code-container
 
 # opencode: always install the repo's config, so changes in this repo reach
-# the container on rebuild, but keep the default model chosen with `model`.
+# the container on rebuild, but keep the default model chosen with `model`
+# (if it still exists) and an oMLX API key set with `model omlx-key`.
 oc_dir="$HOME/.config/opencode"
 oc_conf="$oc_dir/opencode.json"
 mkdir -p "$oc_dir"
-current_model=""
+cp "$SHARE/opencode.json" "$oc_conf.tmp"
 if [ -f "$oc_conf" ]; then
     current_model="$(jq -r '.model // empty' "$oc_conf" 2>/dev/null || true)"
-fi
-if [ -n "$current_model" ] && jq -e --arg m "${current_model#local/}" '.providers.local.models[$m]' "$SHARE/opencode.json" >/dev/null; then
-    jq --arg m "$current_model" '.model = $m' "$SHARE/opencode.json" > "$oc_conf.tmp"
-else
-    cp "$SHARE/opencode.json" "$oc_conf.tmp"
+    provider="${current_model%%/*}"
+    model_id="${current_model#*/}"
+    if [ -n "$current_model" ] &&
+        jq -e --arg p "$provider" --arg m "$model_id" '.providers[$p].models[$m]' "$oc_conf.tmp" >/dev/null; then
+        jq --arg m "$current_model" '.model = $m' "$oc_conf.tmp" > "$oc_conf.tmp2" && mv "$oc_conf.tmp2" "$oc_conf.tmp"
+    fi
+    omlx_key="$(jq -r '.providers.omlx.settings.apiKey // empty' "$oc_conf" 2>/dev/null || true)"
+    if [ -n "$omlx_key" ] && [ "$omlx_key" != "local" ]; then
+        jq --arg k "$omlx_key" '.providers.omlx.settings.apiKey = $k' "$oc_conf.tmp" > "$oc_conf.tmp2" && mv "$oc_conf.tmp2" "$oc_conf.tmp"
+    fi
 fi
 mv "$oc_conf.tmp" "$oc_conf"
+chmod 600 "$oc_conf"
 echo "opencode config installed at $oc_conf (model: $(jq -r .model "$oc_conf"))"
 
 # Codex: install the config only if there isn't one, so later edits stay.

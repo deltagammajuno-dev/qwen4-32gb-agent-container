@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Raises the Mac's GPU memory limit to 26 GB (26624 MB) at every boot, so
+  Qwen4 on oMLX fits. macOS's default (iogpu.wired_limit_mb=0) lets the GPU
+  use about 75% of RAM, about 24 GB on a 32 GB Mac.
+
+  Install: README step 3. Undo:
+    sudo launchctl bootout system/local.iogpu.wired-limit
+    sudo rm /Library/LaunchDaemons/local.iogpu.wired-limit.plist
+    sudo sysctl iogpu.wired_limit_mb=0
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.iogpu.wired-limit</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/sbin/sysctl</string>
+    <string>iogpu.wired_limit_mb=26624</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>

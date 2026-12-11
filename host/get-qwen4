@@ -1,0 +1,99 @@
+#!/bin/bash
+# get-qwen4: download Qwen4-35B-A3B (oQ4e, MTP) for oMLX, on the Mac.
+#
+# Run on the Mac, not in the container (README step 4):
+#   host/get-qwen4                 download into ~/.omlx/models
+#   host/get-qwen4 /path/to/models download into another oMLX model folder
+#
+# Downloads the pinned revision, checks that the model's Python code (which
+# oMLX runs with Trust Remote Code) is exactly the code that was reviewed,
+# then prints the oMLX settings to set. About 35 GB.
+set -euo pipefail
+
+REPO="mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
+# Pinned revision. Its Python files were reviewed on 2026-12-10: a tokenizer,
+# a chat formatter and a tool-call parser; no network calls, subprocesses or
+# file writes beyond the usual vocabulary save. Before changing the revision,
+# read the new .py files and update the checksums below.
+REVISION="b2ba2a33a33b9885ec2795ad418bcf54735499d1"
+NAME="Qwen4-35B-A3B-oQ4e-mtp"
+NEED_GB=40
+
+REVIEWED_SHA256="
+65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7  encoding_qwen4.py
+8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8  processing_qwen4.py
+c2d6667ed07497bda43030ad7e5b971d5248dd36a1e95f85fa2d80c8f42c3e05  qwen4_detector.py
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  tokenization_qwen4.py
+"
+
+if [ "$(uname -s)" != "Darwin" ]; then
+    echo "get-qwen4: run this on the Mac, not in the container." >&2
+    exit 1
+fi
+if ! command -v hf >/dev/null; then
+    echo "get-qwen4: the Hugging Face CLI is missing. Install it with: brew install hf" >&2
+    exit 1
+fi
+
+models_dir="${1:-$HOME/.omlx/models}"
+dest="$models_dir/$NAME"
+mkdir -p "$models_dir"
+
+case "$dest" in
+    /Volumes/*)
+        echo "WARNING: $dest is on an external drive. oMLX reads the n-gram table"
+        echo "         from disk for every token; keep the model on the internal SSD." ;;
+esac
+
+free_gb=$(df -k "$models_dir" | awk 'NR==2 {print int($4 / 1048576)}')
+if [ "$free_gb" -lt "$NEED_GB" ]; then
+    echo "get-qwen4: only ${free_gb} GB free at $models_dir; the model needs about 35 GB (${NEED_GB} GB to be safe)." >&2
+    exit 1
+fi
+
+echo "Downloading $REPO at revision ${REVISION:0:7} into $dest (about 35 GB)..."
+hf download "$REPO" --revision "$REVISION" --local-dir "$dest"
+
+echo
+echo "Checking the model's Python code against the reviewed checksums..."
+cd "$dest"
+if printf '%s' "$REVIEWED_SHA256" | grep -v '^$' | shasum -a 256 -c -; then
+    echo "The code matches what was reviewed."
+else
+    echo
+    echo "get-qwen4: the model's Python code differs from the reviewed code." >&2
+    echo "Don't turn on Trust Remote Code for it until it has been read." >&2
+    exit 1
+fi
+extra=$(ls *.py 2>/dev/null | grep -vxE 'encoding_qwen4\.py|processing_qwen4\.py|qwen4_detector\.py|tokenization_qwen4\.py' || true)
+if [ -n "$extra" ]; then
+    echo "get-qwen4: unreviewed Python files in the download: $extra" >&2
+    echo "Don't turn on Trust Remote Code until they have been read." >&2
+    exit 1
+fi
+
+limit=$(sysctl -n iogpu.wired_limit_mb 2>/dev/null || echo 0)
+echo
+if [ "$limit" -lt 26624 ]; then
+    echo "Note: the GPU memory limit is ${limit} MB (0 means the macOS default, about"
+    echo "      24 GB). Raise it to 26624 first: README step 3."
+else
+    echo "GPU memory limit: ${limit} MB."
+fi
+
+cat <<'EOF'
+
+Done. Next, in oMLX (http://localhost:8000/admin, or the menu bar app), open
+this model's settings and set:
+
+  Trust Remote Code       On        (trust_remote_code)
+  SSD N-gram Offload      On        (qwen4_ple_ssd_offload)
+  MTP                     On        (mtp_enabled)
+  Max context window      65536     (max_context_window)
+  Model alias             qwen4-35b-a3b   (model_alias)
+  Pinned                  On        (is_pinned)
+  KV cache compression    Off
+
+and in oMLX's global settings: SSD cache limit 20 GB; memory guard balanced;
+server on 127.0.0.1:8000. Then run the smoke test in README step 6.
+EOF

@@ -1,11 +1,27 @@
 #!/bin/bash
-# model strong | model fast: switch opencode's default local model.
-# model (no argument): show the current one.
+# model: choose opencode's default local model.
+#
+#   model                 show the current model and whether its server answers
+#   model qwen4           Qwen4 35B-A3B on oMLX (the default)
+#   model strong          qwen3.8:27b on Ollama (fallback)
+#   model fast            qwen3-coder:30b on Ollama (fallback)
+#   model omlx-key <key>  store an oMLX API key, if oMLX asks for one
+#
+# Only one model fits in the Mac's memory at a time, across both servers.
 set -euo pipefail
 
 conf="$HOME/.config/opencode/opencode.json"
-strong="local/qwen3.8:27b"
-fast="local/qwen3-coder:30b"
+OMLX="${OMLX_HOST:-http://host.docker.internal:8000}"
+OLLAMA="${OLLAMA_HOST:-http://host.docker.internal:11434}"
+
+qwen4="omlx/qwen4-35b-a3b"
+strong="ollama-mac/qwen3.8:27b"
+fast="ollama-mac/qwen3-coder:30b"
+
+usage() {
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 1
+}
 
 if [ ! -f "$conf" ]; then
     echo "model: $conf is missing. Rebuild the container, or run" >&2
@@ -13,26 +29,78 @@ if [ ! -f "$conf" ]; then
     exit 1
 fi
 
+name_of() {
+    case "$1" in
+        "$qwen4") echo "qwen4" ;;
+        "$strong") echo "strong" ;;
+        "$fast") echo "fast" ;;
+        *) echo "custom" ;;
+    esac
+}
+
+# server_status MODEL_REF: say whether the model's server answers and has it.
+server_status() {
+    local ref="$1" provider="${1%%/*}" id="${1#*/}" key
+    case "$provider" in
+        omlx)
+            key="$(jq -r '.providers.omlx.settings.apiKey // "local"' "$conf")"
+            if ids="$(curl -s --connect-timeout 3 -H "Authorization: Bearer $key" "$OMLX/v1/models" | jq -r '.data[].id' 2>/dev/null)" && [ -n "$ids" ]; then
+                if printf '%s\n' "$ids" | grep -qxF "$id"; then
+                    echo "oMLX answers at $OMLX and serves $id."
+                else
+                    echo "oMLX answers but doesn't list $id. Check the model alias in oMLX (README step 5). It lists: $(printf '%s ' $ids)"
+                fi
+            else
+                echo "oMLX doesn't answer at $OMLX. Is the oMLX app running on the Mac?"
+            fi ;;
+        ollama-mac)
+            if tags="$(curl -s --connect-timeout 3 "$OLLAMA/api/tags")" && [ -n "$tags" ]; then
+                if printf '%s' "$tags" | jq -e --arg m "$id" '.models[] | select(.name == $m or .model == $m)' >/dev/null; then
+                    echo "Ollama answers at $OLLAMA and has $id."
+                else
+                    echo "Ollama answers but $id isn't pulled. On the Mac: ollama pull $id"
+                fi
+            else
+                echo "Ollama doesn't answer at $OLLAMA. Is the Ollama app running on the Mac?"
+            fi ;;
+        *) echo "Unknown provider '$provider'." ;;
+    esac
+}
+
+set_model() {
+    local tmp
+    tmp="$(mktemp "$conf.XXXXXX")"
+    jq --arg m "$1" '.model = $m' "$conf" > "$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$conf"
+}
+
 case "${1:-}" in
-    strong) target="$strong" ;;
-    fast) target="$fast" ;;
     "")
         current="$(jq -r '.model // "unset"' "$conf")"
-        case "$current" in
-            "$strong") echo "strong ($current)" ;;
-            "$fast") echo "fast ($current)" ;;
-            *) echo "$current" ;;
-        esac
+        echo "$(name_of "$current") ($current)"
+        server_status "$current"
         exit 0 ;;
-    *)
-        echo "Usage: model [strong|fast]" >&2
-        echo "  strong  $strong  dense, slower, better at hard changes" >&2
-        echo "  fast    $fast  MoE, much quicker, good for small tasks" >&2
-        exit 1 ;;
+    qwen4) target="$qwen4" ;;
+    strong) target="$strong" ;;
+    fast) target="$fast" ;;
+    omlx-key)
+        [ $# -eq 2 ] && [ -n "$2" ] || usage
+        tmp="$(mktemp "$conf.XXXXXX")"
+        jq --arg k "$2" '.providers.omlx.settings.apiKey = $k' "$conf" > "$tmp"
+        chmod 600 "$tmp"
+        mv "$tmp" "$conf"
+        echo "Stored the oMLX API key in $conf (kept across rebuilds)."
+        server_status "$qwen4"
+        exit 0 ;;
+    *) usage ;;
 esac
 
-tmp="$(mktemp "$conf.XXXXXX")"
-jq --arg m "$target" '.model = $m' "$conf" > "$tmp"
-mv "$tmp" "$conf"
+set_model "$target"
 echo "opencode now defaults to $1 ($target)."
-echo "Ollama loads it on first use; only one model fits in memory at a time."
+server_status "$target"
+case "$target" in
+    omlx/*) echo "If Ollama has a model loaded, unload it first on the Mac: ollama stop <model>" ;;
+    ollama-mac/*) echo "If oMLX has Qwen4 loaded, unload it first (oMLX menu bar app or http://localhost:8000/admin)." ;;
+esac
+echo "Only one model fits in memory at a time."

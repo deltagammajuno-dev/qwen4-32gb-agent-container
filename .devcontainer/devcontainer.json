@@ -4,7 +4,7 @@
 // - versions are pinned in the Dockerfile, not passed as "latest"
 // - /workspace is a named volume, not a bind mount of the Mac folder
 // - named volumes for each agent's config and sign-in
-// - OLLAMA_HOST points at Ollama on the Mac
+// - OMLX_HOST and OLLAMA_HOST point at the model servers on the Mac
 {
   "name": "code-container",
   "build": {
@@ -60,6 +60,7 @@
     "NODE_OPTIONS": "--max-old-space-size=4096",
     "CLAUDE_CONFIG_DIR": "/home/node/.claude",
     "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
+    "OMLX_HOST": "http://host.docker.internal:8000",
     "OLLAMA_HOST": "http://host.docker.internal:11434",
     "DISABLE_AUTOUPDATER": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
