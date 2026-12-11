@@ -25,7 +25,7 @@ Mac (32 GB, Apple M6)
 | Area | Decision | Why |
 | --- | --- | --- |
 | Base | Anthropic's reference dev container, kept lean | Official, three files, easy to understand fully |
-| Agents | Planner: Claude Code (Claude Pro) or Codex CLI (ChatGPT Plus). Executor: opencode on a local model | Both plans include their CLI: no API credits, no API keys in the container |
+| Agents | Planner: Claude Code (Claude Pro) or Codex CLI (ChatGPT Plus). Executor: opencode on a local model | Both plans include their CLI: no API credits, no Anthropic or OpenAI API keys in the container. (The one key in it is oMLX's, which only works against the Mac's own oMLX.) |
 | Model hosts | oMLX on the Mac for Qwen4 (default); Ollama on the Mac for the fallback models. Both outside the container | Docker on macOS can't use the Apple GPU. Only oMLX can keep Qwen4's n-gram table on the SSD, which is what makes it fit in 32 GB |
 | Default model | `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`, pinned to revision `b2ba2a3`. Mixture of experts, 3B active per token. 22.4 GB in memory with SSD N-gram Offload (35.2 GB without) | Beats Qwen3.8-27B on Qwen's coding benchmarks (DeepSWE 61.8 vs 42.2, Terminal Bench 21.2 vs 5.6, NL2Repo 51.7 vs 42.3) and is much faster: 3B active parameters instead of 27B, plus multi-token prediction (MTP) |
 | Fallback strong model | `qwen3.8:27b` on Ollama (dense, about 17 GB at 4-bit) | If Qwen4 or oMLX doesn't work out. Best coder that fits under Ollama; slow (about 12 tok/s) |
@@ -97,12 +97,13 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
    | Pinned (`is_pinned`) | On | Stays loaded between requests |
    | KV cache compression | Off | One model card says it conflicts with MTP |
 
-   And in oMLX's global settings: keep the server on `127.0.0.1:8000` with no API key (it listens only on this Mac); set the SSD cache limit to 20 GB (its default is half your free disk); keep the memory guard at **balanced**.
+   And in oMLX's global settings: keep the server on `127.0.0.1:8000` (it listens only on this Mac); note its API key, which the oMLX app sets up and requires on every request, even from this Mac (found 2026-12-11); set the SSD cache limit to 20 GB (its default is half your free disk); keep the memory guard at **balanced**.
 6. **Smoke-test Qwen4.**
 
    ```sh
-   curl -s localhost:8000/v1/models | jq -r '.data[].id'     # lists qwen4-35b-a3b
-   curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
+   read -rs OMLX_KEY    # paste oMLX's API key
+   curl -s localhost:8000/v1/models -H "Authorization: Bearer $OMLX_KEY" | jq -r '.data[].id'   # lists qwen4-35b-a3b
+   curl -s localhost:8000/v1/chat/completions -H "Authorization: Bearer $OMLX_KEY" -H 'Content-Type: application/json' \
      -d '{"model":"qwen4-35b-a3b","max_tokens":300,"messages":[{"role":"user","content":"write a bash one-liner that counts lines in *.py"}]}' \
      | jq -r '.choices[0].message.content'
    ```
@@ -117,6 +118,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
     - `claude` and sign in with the Claude Pro account, never an API key. Optionally `codex login --device-auth` and sign in with ChatGPT. `/status` in each should name the plan.
     - `gh auth login --with-token`, pasting the token from step 10, then `gh auth setup-git`.
     - `git config --global user.name` and `user.email`.
+    - `model omlx-key <key>` with oMLX's API key, then `model` (should show Qwen4 served).
     - `verify --repo owner/repo`.
 13. **Later: let GitHub enforce the rules.** Create a free GitHub organization and transfer the product repos into it; allow forking of private repos; create a second GitHub account for the agents (e.g. `my-agent-bot`, with two-factor auth) and give it the **Triage** role, base permission No access; in the container, `gh auth login` as the bot and use `clone --fork`. PRs then come from the bot's forks; the maintainer merges as themselves.
 
@@ -137,7 +139,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
 | `.devcontainer/git-hooks/pre-push` | Refuses any push to `main` or `master`, force pushes, and any push to an `upstream` remote. Enabled for every repo with `git config --system core.hooksPath` (root-owned `/etc/gitconfig`). A repo that sets its own `core.hooksPath` (husky) bypasses it; `clone` and `verify` warn. |
 | `templates/handoff/` | The handoff kit for project repos (below): `PLANNER.md` complete and vendor-neutral, plus templates for `AGENTS.md`, `tests.md` and the task card, each with short instructions in comments. |
 | `bin/allow` | `allow <domain>`: appends to the allowlist and reloads the firewall. |
-| `bin/model` | `model qwen4` (default, oMLX), `model strong` or `model fast` (Ollama): switches opencode's default model. `model` alone shows the current one and whether its server answers. `model omlx-key <key>` stores an oMLX API key in opencode's config, in case oMLX doesn't treat the container's requests as local and asks for one. |
+| `bin/model` | `model qwen4` (default, oMLX), `model strong` or `model fast` (Ollama): switches opencode's default model. `model` alone shows the current one and whether its server answers. `model omlx-key <key>` stores oMLX's API key in opencode's config; the oMLX app requires one on every request. |
 | `bin/clone` | `clone org/repo`: clones into `/workspace`; warns if the repo has no `.handoff/` and offers to copy in `PLANNER.md`. `clone --fork org/repo` (bot stage): forks to the signed-in account with `gh repo fork --clone`, keeping the original as `upstream`. |
 | `bin/handoff` | `handoff <issue>`: fetches the issue's latest `## Task card` comment, checks out the card's branch, starts opencode with the card as its first message. |
 | `bin/test-quiet` | Runs the commands in the repo's `.handoff/tests.md` and prints only each failing test's name and first few error lines. When `tests.md` names a focused-test selector (a script that picks the specs for a branch's changes), it runs that selector's specs instead of guessing. |

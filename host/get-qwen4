@@ -95,5 +95,6 @@ this model's settings and set:
   KV cache compression    Off
 
 and in oMLX's global settings: SSD cache limit 20 GB; memory guard balanced;
-server on 127.0.0.1:8000. Then run the smoke test in README step 6.
+server on 127.0.0.1:8000. Note its API key: every request needs it. Then run
+the smoke test in README step 6.
 EOF

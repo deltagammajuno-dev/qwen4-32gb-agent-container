@@ -95,20 +95,28 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
    | KV cache compression | Off | One model card says it conflicts with MTP |
 
    Then in oMLX's global settings:
-   - Keep the server on `127.0.0.1`, port `8000`, with no API key. It's only reachable from this Mac (and the container).
+   - Keep the server on `127.0.0.1`, port `8000`. It's only reachable from this Mac (and the container).
+   - Note the **API key**. The oMLX app sets one up, and every request needs it, even from this Mac. Copy it from oMLX's settings (or set your own there). The smoke test below and the container (step 12) both use it.
    - Set the SSD cache limit to **20 GB**. Its default is half your free disk.
    - Keep the memory guard at **balanced**.
 
-6. **Smoke-test Qwen4.** In a Terminal on the Mac:
+6. **Smoke-test Qwen4.** In a Terminal on the Mac, put oMLX's API key (step 5) in a variable for this Terminal window:
 
    ```sh
-   curl -s localhost:8000/v1/models | jq -r '.data[].id'
+   read -rs OMLX_KEY    # paste the key, press Enter (it isn't shown)
    ```
 
-   It should list `qwen4-35b-a3b`. Then ask it something:
+   Then list the models:
 
    ```sh
-   curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
+   curl -s localhost:8000/v1/models -H "Authorization: Bearer $OMLX_KEY" | jq -r '.data[].id'
+   ```
+
+   It should list `qwen4-35b-a3b`. (`API key required` means the key is missing or wrong.) Then ask it something:
+
+   ```sh
+   curl -s localhost:8000/v1/chat/completions -H "Authorization: Bearer $OMLX_KEY" \
+     -H 'Content-Type: application/json' \
      -d '{"model":"qwen4-35b-a3b","max_tokens":300,"messages":[{"role":"user","content":"write a bash one-liner that counts lines in *.py"}]}' \
      | jq -r '.choices[0].message.content'
    ```
@@ -170,7 +178,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
        5. `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
 
        Your sign-ins live in Docker volumes and survive rebuilds.
-    4. Check the local model: `model` should say `qwen4` and that oMLX serves it.
+    4. Give the container oMLX's API key (step 5): `model omlx-key <key>`. It's kept across rebuilds. Then `model` should say `qwen4` and that oMLX serves it.
     5. Check everything:
 
        ```sh
@@ -211,7 +219,7 @@ Only one model fits in memory at a time, across both servers. When you switch:
 
 **If the Mac runs short of memory** (Activity Monitor's memory pressure turns red, or everything slows down): close the browser and other large apps, lower Qwen4's max context window in oMLX to `32768`, or switch to `model fast`.
 
-**If oMLX asks for an API key** (the container's requests get "401" or "unauthorized"): set an API key in oMLX's settings, then store it in the container with `model omlx-key <key>`. It's kept across rebuilds.
+**oMLX's API key:** the container sends the key stored with `model omlx-key <key>` (step 12). If oMLX's key changes, or `model` says oMLX doesn't answer while it's running, store the key again.
 
 ## The handoff kit
 
