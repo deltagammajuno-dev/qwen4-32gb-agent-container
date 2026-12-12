@@ -21,7 +21,9 @@ them; your task card has what you need.
 
 ## Commands
 
-<!-- Exactly what to type. Keep test commands in sync with .handoff/tests.md. -->
+<!-- Exactly what to type. Keep test commands in sync with .handoff/tests.md.
+     "Lint and type check" must not run tests or a build: the executor runs it
+     while working, and the tests separately. -->
 
 | To | Run |
 | --- | --- |
@@ -29,7 +31,8 @@ them; your task card has what you need.
 | Focused tests | `test-quiet` (reads `.handoff/tests.md`) |
 | One test file | `test-quiet focused <path/to/file.spec.ts>` |
 | Full suite | `test-quiet full` |
-| Lint and type check | `<npm run check>` |
+| Lint and type check (no tests) | `<npm run typecheck && npm run lint>` |
+| Everything before the PR | `<npm run check>` (once, at the end) |
 | Run the app | `<npm run dev>` |
 
 ## Layout
@@ -62,3 +65,8 @@ them; your task card has what you need.
   and report.
 - If an unexpected test fails twice, or the same step fails three times,
   stop and report what happened. Don't work around it.
+- Run one test or check command at a time, in the foreground, and wait for
+  it to finish. Never run tests in the background or start another command
+  while they run: two at once slow each other until tests time out.
+- Run only the tests your card names. Never run the full suite; the planner
+  does that at review.

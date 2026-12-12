@@ -11,7 +11,10 @@
   - `full` is the full suite.
   - `selector` is optional: a script that prints the spec files for the
     current branch's changes, separated by spaces or newlines. Delete its
-    line if the repo has none.
+    line if the repo has none. If the selector can't place a changed file,
+    it should fail with a message rather than select everything: a file
+    missing from its map is a map bug, and the full suite takes the
+    executor far longer than the change.
   Don't start any other line in this file with one of those names followed
   by a colon.
 
@@ -30,7 +33,8 @@ selector: <node scripts/e2e-specs.mjs>
 
 - `test-quiet` runs the selector's specs (or the focused command if there is
   no selector) and prints only the failures.
-- `test-quiet full` runs everything.
+- `test-quiet full` runs everything. The planner runs it at review; a
+  card's executor doesn't.
 - `test-quiet focused <file>` runs one file.
 
 The full log is kept; `test-quiet` prints its path.

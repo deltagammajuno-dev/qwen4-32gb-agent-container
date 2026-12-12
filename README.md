@@ -251,10 +251,12 @@ Reads the `focused:`, `full:` and `selector:` lines in the repo's `.handoff/test
 | Command | What it does |
 | --- | --- |
 | `test-quiet` | Focused tests: the selector's specs for this branch's changes if `tests.md` names a selector, otherwise the `focused:` command |
-| `test-quiet full` | The whole suite |
+| `test-quiet full` | The whole suite (the planner runs it at review; a task card never does) |
 | `test-quiet focused path/to/file.spec.ts` | The `focused:` command on the files you name |
 
 `TEST_QUIET_LINES` (default 6) sets the error lines shown per failure; `TEST_QUIET_MAX` (default 40) caps the failures listed.
+
+Only one `test-quiet` runs at a time in a repo: a second one stops at once, since two runs slow each other until tests time out. A run that uses Playwright stops if `PW_CHROMIUM` doesn't point at a browser; that means the container is older than the image, so rebuild it.
 
 ### `verify`: check everything
 
