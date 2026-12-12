@@ -73,7 +73,8 @@
     "SSH_AUTH_SOCK": ""
   },
   // Projects are cloned into this volume; nothing from the Mac is mounted.
-  "workspaceMount": "source=code-container-workspace-${devcontainerId},target=/workspace,type=volume",
+  // (A fixed name: ${devcontainerId} is substituted in "mounts" but not here.)
+  "workspaceMount": "source=code-container-workspace,target=/workspace,type=volume",
   "workspaceFolder": "/workspace",
   "postCreateCommand": "/usr/local/share/code-container/post-create.sh",
   "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",
