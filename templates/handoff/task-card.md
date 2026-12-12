@@ -50,14 +50,21 @@ expectation. Any other failing test (outside the baseline in
 
 ### 6. Commands
 
-1. `test-quiet` (focused tests first)
-2. `<npm run check>`
-3. `test-quiet full`
+<!-- The specs the selector picks for the files in section 3 (run it on them
+     before posting), or the exact specs: `test-quiet focused <e2e/x.spec.ts>`.
+     "No e2e" is fine for a pure-logic change with unit tests. Never the full
+     suite: the planner runs it at review. -->
+
+Run these in order, one at a time, each in the foreground.
+
+1. `<npx vitest run src/sequencer/limits.test.ts>` (the card's unit tests)
+2. `test-quiet` (selects `<e2e/bars.spec.ts>`)
+3. `<npm run check>`
 
 ### 7. Done when
 
 - The tests in section 5 pass with their new expectations.
-- `<npm run check>` passes.
+- `test-quiet` and `<npm run check>` pass.
 - A PR from the branch above whose description names every test you edited.
 
 ### 8. Stop and report if

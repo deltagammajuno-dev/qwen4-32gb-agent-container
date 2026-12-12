@@ -13,6 +13,10 @@
 #   selector: node scripts/e2e-specs.mjs
 # {specs} is replaced with the selector's output (or ARGS); without it they
 # are appended. The full log is kept; its path is printed at the end.
+#
+# One run at a time per repo: a second test-quiet stops at once instead of
+# slowing both until tests time out. A Playwright run stops if the
+# container's Chromium ($PW_CHROMIUM) is missing.
 set -uo pipefail
 
 LINES_PER_FAILURE="${TEST_QUIET_LINES:-6}"
@@ -88,17 +92,33 @@ case "$mode" in
             exit 2
         fi ;;
     -h|--help)
-        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
         echo "Usage: test-quiet [full | focused ARGS...]" >&2
         exit 2 ;;
 esac
 
+if [[ "$cmd" == *playwright* ]] && [ ! -x "${PW_CHROMIUM:-}" ]; then
+    echo "test-quiet: \$PW_CHROMIUM is not set to a browser (it is '${PW_CHROMIUM:-}')." >&2
+    echo "            The container sets it; this one may predate that. Rebuild the" >&2
+    echo "            container (Dev Containers: Rebuild Container). Don't set it by hand." >&2
+    exit 2
+fi
+
+lock="${TMPDIR:-/tmp}/test-quiet-$(basename "$root").lock"
+exec 9>"$lock"
+if ! flock -n 9; then
+    echo "test-quiet: another test-quiet is already running in $root." >&2
+    echo "            Wait for it to finish: two runs at once slow each other until" >&2
+    echo "            tests time out and fail for no reason." >&2
+    exit 2
+fi
+
 log="${TMPDIR:-/tmp}/test-quiet-$(basename "$root")-$mode.log"
 echo "Running: $cmd"
 start=$SECONDS
-NO_COLOR=1 FORCE_COLOR=0 bash -c "$cmd" > "$log" 2>&1
+NO_COLOR=1 bash -c "$cmd" > "$log" 2>&1
 status=$?
 elapsed=$((SECONDS - start))
 # Strip any colour codes that slipped through.

@@ -126,6 +126,21 @@ Use the template (`templates/handoff/task-card.md`). A card holds:
 Check the card fits: the card, `AGENTS.md` and the files it names should
 take well under half of a 64K context. If not, split it.
 
+Check the card's tests before posting it. The executor runs only what the
+card names, so name the smallest set that covers the change:
+
+- Run the repo's selector on the files in section 3 (for example
+  `node scripts/e2e-specs.mjs src/a.ts src/b.ts`) and put the specs it picks
+  in the card. If it says `all` or `unmapped`, fix the map first (a file
+  missing from it is a map bug) or name the specs yourself with
+  `test-quiet focused <spec>`.
+- A pure-logic change covered by unit tests can say "no e2e".
+- Never the full suite: the executor doesn't run it; you do, at review.
+- A card that adds a source file lists the repo's spec map (if it has one)
+  among its files, with the area the new file goes in.
+- Commands run one at a time, in the foreground. Don't ask for anything that
+  needs two at once.
+
 Then tell the maintainer the card is up. They run `handoff <issue>` in the
 container.
 
@@ -145,7 +160,10 @@ When the executor's PR is up:
    judging how well the card suited the local model.
 1. Read the test-expectation changes first, then the code. Any test edit the
    card didn't predict needs a reason.
-2. Run the full suite once. Compare failures with the baseline in `tests.md`.
+2. Run the full suite once (`test-quiet full`). Compare failures with the
+   baseline in `tests.md`. The stats comment shows how long the executor's
+   test runs took: if the tests it ran were the wrong ones or too many, fix the
+   spec map or the next card, not the executor.
 3. Fix small problems yourself; for anything bigger, write a follow-up card.
 4. Write any docs the change needs, set the version if the repo versions
    releases, and finish the PR description.
