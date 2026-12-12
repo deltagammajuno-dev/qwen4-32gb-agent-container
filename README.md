@@ -1,6 +1,8 @@
-# code-container
+# qwen4-32gb-agent-container
 
-A VS Code dev container for coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models running on the Mac's GPU, behind a default-deny firewall with an editable allowlist.
+A sandboxed VS Code dev container for coding agents, tuned and measured for Qwen4 on a 32 GB Apple-silicon Mac.
+
+It runs a frontier planner (Claude Code or Codex CLI, on their subscriptions) alongside opencode on local Qwen models running on the Mac's GPU, all behind a default-deny firewall with an editable allowlist.
 
 - **Planner:** Claude Code (Claude Pro plan) or Codex CLI (ChatGPT Plus plan). No API keys anywhere.
 - **Executor:** opencode on a local model:
@@ -41,7 +43,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
    sudo sysctl iogpu.wired_limit_mb=28672
    ```
 
-   That resets when the Mac restarts. To make it permanent, install the small startup file from this repo. In a Terminal on the Mac, in your clone of this repo (step 12 clones it; you can also clone it now with `gh repo clone <owner>/code-container`):
+   That resets when the Mac restarts. To make it permanent, install the small startup file from this repo. In a Terminal on the Mac, in your clone of this repo (step 12 clones it; you can also clone it now with `gh repo clone deltagammajuno-dev/qwen4-32gb-agent-container`):
 
    ```sh
    sudo cp host/local.iogpu.wired-limit.plist /Library/LaunchDaemons/
@@ -168,8 +170,8 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
     1. On the Mac:
 
        ```sh
-       gh repo clone <owner>/code-container
-       code code-container
+       gh repo clone deltagammajuno-dev/qwen4-32gb-agent-container
+       code qwen4-32gb-agent-container
        ```
 
     2. In VS Code: Command Palette → **Dev Containers: Reopen in Container**. The first build takes several minutes.
@@ -325,3 +327,9 @@ PRs then come from the bot's forks, and you merge as yourself.
 | `bin/` | `allow`, `clone`, `handoff`, `model`, `test-quiet`, `verify` (run inside the container) |
 | `host/` | Mac-side files: the GPU memory limit startup file and `get-qwen4` |
 | `templates/handoff/` | The handoff kit |
+
+## Credits
+
+- `.devcontainer/Dockerfile`, `.devcontainer/devcontainer.json` and `.devcontainer/init-firewall.sh` are adapted from Anthropic's reference dev container ([`anthropics/claude-code`, `.devcontainer/`](https://github.com/anthropics/claude-code/tree/main/.devcontainer)), © Anthropic PBC, which is subject to [Anthropic's Commercial Terms](https://www.anthropic.com/legal/commercial-terms). The changes from it are marked in each file. If Anthropic asks, those files will be removed.
+- [Trail of Bits' `claude-code-devcontainer`](https://github.com/trailofbits/claude-code-devcontainer) (Apache-2.0) was a reference for the design.
+- Local models: [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by the Qwen team, the [mlx-community](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp) oQ4e build, served by [oMLX](https://github.com/jundot/omlx); fallback models via [Ollama](https://ollama.com).
