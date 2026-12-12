@@ -93,8 +93,10 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
    | Model Settings | Model Alias | `qwen4-35b-a3b` | The name the container asks for |
    | Acceleration | Lightning MTP | On (oMLX turns it on for this model) | Generates several tokens at a time: faster, same output |
    | Memory Saving | SSD N-gram Offload | On | Keeps a 12.8 GB table on the SSD: 22.4 GB in memory instead of 35.2 GB |
-   | Memory Saving | KV cache compression | Off | oMLX won't combine its TurboQuant format with MTP |
+   | Memory Saving | KV cache compression | Off | oMLX can't combine any compression format with MTP (see below) |
    | Advanced Settings | Trust Remote Code | On | Its tokenizer ships as Python code in the model; `get-qwen4` checked it is the reviewed code |
+
+   **MTP or KV cache compression: pick one.** oMLX can't run Lightning MTP with KV cache compression in any format (TurboQuant, Affine4 or Affine8, which are one switch); its settings dialog says they "patch the same path MTP relies on". It's an oMLX limitation, not a Qwen4 bug. Keep **MTP on, compression off**: MTP gives the speed (about 60 tokens per second), and Qwen4's cache is small (a 62K-token prompt peaked only about 2 GB above a short one), so 64K fits without compression. Switch to **compression (Affine8), MTP off** only if you need more than 64K of context, or long prompts push the Mac into red memory pressure; then measure the peak and the speed, and keep whichever works better.
 
    Click **Save**. Then, back in the model list, turn on **Pin** for the model while you use the container: it keeps Qwen4 loaded, so it doesn't take a minute to reload after each idle spell. Turn Pin off on days you don't use the local model, so it isn't holding 21 GB.
 

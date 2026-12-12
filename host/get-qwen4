@@ -92,7 +92,7 @@ this model's settings icon and set:
   MTP                     On        (mtp_enabled)
   Context Window          65536     (max_context_window)
   Model alias             qwen4-35b-a3b   (model_alias)
-  KV cache compression    Off
+  KV cache compression    Off       (oMLX can't combine it with MTP)
   Pin (in the model list) On while you use the container
 
 and in oMLX's global settings: memory guard custom, 27.5 GB; SSD cache limit

@@ -108,7 +108,9 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
    | Context Window (`max_context_window`) | 65536 | Matches opencode's 64K; can be set once in Global Settings instead |
    | Model alias (`model_alias`) | `qwen4-35b-a3b` | The name the container asks for |
    | Pin (`is_pinned`, a toggle in the model list) | On while using the container; off otherwise | Avoids a one-minute reload after each idle spell; off frees 21 GB on other days |
-   | KV cache compression | Off | One model card says it conflicts with MTP |
+   | KV cache compression | Off | oMLX's settings dialog won't combine MTP with KV compression in any format, 8-bit (Affine8) included: "they patch the same path MTP relies on". An oMLX limitation, not a Qwen4 bug |
+
+   **MTP or KV cache compression: pick one.** oMLX can't run Lightning MTP with KV cache compression in any format (TurboQuant, Affine4 or Affine8, which are one switch); its settings dialog says they "patch the same path MTP relies on". It's an oMLX limitation, not a Qwen4 bug. Keep **MTP on, compression off**: MTP gives the speed (about 60 tokens per second), and Qwen4's cache is small (a 62K-token prompt peaked only about 2 GB above a short one), so 64K fits without compression. Switch to **compression (Affine8), MTP off** only if you need more than 64K of context, or long prompts push the Mac into red memory pressure; then measure the peak and the speed, and keep whichever works better.
 
    And in oMLX's global settings: keep the server on `127.0.0.1:8000` (it listens only on this Mac); note its API key, which the oMLX app sets up and requires on every request, even from this Mac (found 2026-12-11); set the SSD cache limit to 20 GB (its default is half your free disk); set the memory guard to **custom, 27.5 GB** (safe, balanced and aggressive subtract other apps' memory and refuse to load Qwen4 on 32 GB); then restart the oMLX server (`~/.omlx/bin/omlx restart`) so the guard takes effect.
 6. **Smoke-test Qwen4.**
