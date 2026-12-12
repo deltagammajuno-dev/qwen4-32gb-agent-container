@@ -74,9 +74,9 @@ fi
 
 limit=$(sysctl -n iogpu.wired_limit_mb 2>/dev/null || echo 0)
 echo
-if [ "$limit" -lt 26624 ]; then
+if [ "$limit" -lt 28672 ]; then
     echo "Note: the GPU memory limit is ${limit} MB (0 means the macOS default, about"
-    echo "      24 GB). Raise it to 26624 first: README step 3."
+    echo "      24 GB). Raise it to 28672 first: README step 3."
 else
     echo "GPU memory limit: ${limit} MB."
 fi
@@ -90,12 +90,12 @@ this model's settings icon and set:
   Trust Remote Code       On        (trust_remote_code)
   SSD N-gram Offload      On        (qwen4_ple_ssd_offload)
   MTP                     On        (mtp_enabled)
-  Max context window      65536     (max_context_window)
+  Context Window          65536     (max_context_window)
   Model alias             qwen4-35b-a3b   (model_alias)
-  Pinned                  On        (is_pinned)
   KV cache compression    Off
+  Pin (in the model list) On while you use the container
 
-and in oMLX's global settings: SSD cache limit 20 GB; memory guard balanced;
-server on 127.0.0.1:8000. Note its API key: every request needs it. Then run
-the smoke test in README step 6.
+and in oMLX's global settings: memory guard custom, 27.5 GB; SSD cache limit
+20 GB; server on 127.0.0.1:8000. Note its API key: every request needs it.
+Restart the oMLX server, then run the smoke test in README step 6.
 EOF

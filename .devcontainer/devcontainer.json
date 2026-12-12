@@ -5,6 +5,7 @@
 // - /workspace is a named volume, not a bind mount of the Mac folder
 // - named volumes for each agent's config and sign-in
 // - OMLX_HOST and OLLAMA_HOST point at the model servers on the Mac
+// - Node's heap is capped at 1.5 GB (reference: 4 GB): Docker runs with 2 GB
 {
   "name": "code-container",
   "build": {
@@ -57,7 +58,7 @@
     "source=code-container-allowlist-${devcontainerId},target=/var/lib/code-container,type=volume"
   ],
   "containerEnv": {
-    "NODE_OPTIONS": "--max-old-space-size=4096",
+    "NODE_OPTIONS": "--max-old-space-size=1536",
     "CLAUDE_CONFIG_DIR": "/home/node/.claude",
     "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
     "OMLX_HOST": "http://host.docker.internal:8000",

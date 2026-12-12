@@ -35,10 +35,10 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 
    These are Mac-side settings; they can't be set from this repo. VS Code also forwards your SSH agent; the container blanks `SSH_AUTH_SOCK` for that, and `verify` checks all of this.
 
-3. **Raise the GPU memory limit to 26 GB.** By default macOS lets the GPU use about 75% of memory, about 24 GB on a 32 GB Mac. Qwen4 needs a little more. Try it for this session first:
+3. **Raise the GPU memory limit to 28 GB.** By default macOS lets the GPU use about 75% of memory, about 24 GB on a 32 GB Mac. Qwen4 with a 64K context needs more. Try it for this session first:
 
    ```sh
-   sudo sysctl iogpu.wired_limit_mb=26624
+   sudo sysctl iogpu.wired_limit_mb=28672
    ```
 
    That resets when the Mac restarts. To make it permanent, install the small startup file from this repo. In a Terminal on the Mac, in your clone of this repo (step 12 clones it; you can also clone it now with `gh repo clone code-container`):
@@ -50,7 +50,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
    sudo launchctl bootstrap system /Library/LaunchDaemons/local.iogpu.wired-limit.plist
    ```
 
-   Check it: `sysctl iogpu.wired_limit_mb` should print `26624`.
+   Check it: `sysctl iogpu.wired_limit_mb` should print `28672`.
 
    To undo it later:
 
@@ -87,20 +87,21 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 
    | Section | Setting | Value | Why |
    | --- | --- | --- | --- |
-   | Model Settings | Context Window | `65536` | Matches opencode's setting and bounds memory |
+   | Model Settings | Context Window | `65536` | Matches opencode's 64K setting. (Setting it once in Global Settings works too) |
    | Model Settings | Model Alias | `qwen4-35b-a3b` | The name the container asks for |
    | Acceleration | Lightning MTP | On (oMLX turns it on for this model) | Generates several tokens at a time: faster, same output |
    | Memory Saving | SSD N-gram Offload | On | Keeps a 12.8 GB table on the SSD: 22.4 GB in memory instead of 35.2 GB |
    | Memory Saving | KV cache compression | Off | oMLX won't combine its TurboQuant format with MTP |
    | Advanced Settings | Trust Remote Code | On | Its tokenizer ships as Python code in the model; `get-qwen4` checked it is the reviewed code |
 
-   Click **Save**. Then, back in the model list, turn on **Pin** for the model, which keeps it loaded between requests.
+   Click **Save**. Then, back in the model list, turn on **Pin** for the model while you use the container: it keeps Qwen4 loaded, so it doesn't take a minute to reload after each idle spell. Turn Pin off on days you don't use the local model, so it isn't holding 21 GB.
 
    Then in oMLX's global settings:
    - Keep the server on `127.0.0.1`, port `8000`. It's only reachable from this Mac (and the container).
    - Note the **API key**. The oMLX app sets one up, and every request needs it, even from this Mac. Copy it from oMLX's settings (or set your own there). The smoke test below and the container (step 12) both use it.
    - Set the SSD cache limit to **20 GB**. Its default is half your free disk.
-   - Keep the memory guard at **balanced**.
+   - Set the memory guard to **custom**, with a ceiling of **27.5 GB**. The other levels (safe, balanced, aggressive) subtract what other apps are using and, on a 32 GB Mac, refuse to load Qwen4.
+   - Restart the oMLX server so the memory guard takes effect: `~/.omlx/bin/omlx restart` (or stop and start the server from the menu bar app).
 
 6. **Smoke-test Qwen4.** In a Terminal on the Mac, put oMLX's API key (step 5) in a variable for this Terminal window:
 
@@ -150,7 +151,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 
    4. Unload it before going back to Qwen4: `ollama stop qwen3-coder:30b`. Only one model fits in memory at a time.
 
-8. **Cap Docker's memory at 4 GB.** Docker Desktop → Settings → Resources → Memory. The models run outside Docker; Qwen4 needs about 24 GB of the Mac's 32 GB.
+8. **Set Docker's memory to 2 GB and swap to 1 GB** (Docker Desktop → Settings → Resources; CPUs can stay at the maximum). Qwen4 needs about 25 GB of the Mac's 32 GB on long prompts, so Docker gets 2 GB. That's enough for the agents, edits and focused unit tests, not for browser (e2e) test suites: see "Local models".
 
 9. **Later, optional: protect this repo's `main`.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 10 and 13).
 
@@ -208,7 +209,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 
 | `model` name | Model | Server | In memory |
 | --- | --- | --- | --- |
-| `qwen4` (default) | Qwen4-35B-A3B oQ4e, MTP | oMLX | about 22.4 GB plus its cache |
+| `qwen4` (default) | Qwen4-35B-A3B oQ4e, MTP | oMLX | 21.2 GB loaded, up to about 25 GB on a 64K prompt |
 | `strong` | qwen3.8:27b | Ollama | about 17 GB |
 | `fast` | qwen3-coder:30b | Ollama | about 19 GB |
 
@@ -219,7 +220,20 @@ Only one model fits in memory at a time, across both servers. When you switch:
 
 `verify` warns if both servers have a model loaded. It tests tool calling on the current model only; to test another, switch with `model` and run `verify` again.
 
-**If the Mac runs short of memory** (Activity Monitor's memory pressure turns red, or everything slows down): close the browser and other large apps, lower Qwen4's max context window in oMLX to `32768`, or switch to `model fast`.
+**Memory on a 32 GB Mac.** Measured on 2026-12-11 with Docker at 2 GB and the container running:
+
+| Prompt | Time to answer | oMLX peak | Swap written / read back |
+| --- | --- | --- | --- |
+| 1,900 tokens | about 10 s | 22.9 GB | none |
+| 24,000 tokens | about 34 s | 23.5 GB | 278 MB / 16 MB |
+| 45,000 tokens | about 55 s | under 25 GB | 155 MB / 22 MB |
+| 62,000 tokens | about 93 s | 25.1 GB | 946 MB / 95 MB |
+
+Short answers run at about 60 tokens per second. Long prompts push about 1 GB of other apps' memory to swap, which is fine as long as little comes back. While the agent works:
+
+- Keep the Mac lean: Chrome with a couple of tabs is fine, a heavy tab (several GB) isn't. Quit Keynote and other big apps.
+- Watch swap traffic with `vm_stat 5` in a Mac Terminal. If the swapins and swapouts columns climb steadily, memory is thrashing: close apps, or switch to `model fast`.
+- Browser (e2e) test suites don't fit in Docker's 2 GB. Run them with Qwen4 unloaded and Docker's memory raised, or outside a handoff.
 
 **oMLX's API key:** the container sends the key stored with `model omlx-key <key>` (step 12). If oMLX's key changes, or `model` says oMLX doesn't answer while it's running, store the key again.
 
