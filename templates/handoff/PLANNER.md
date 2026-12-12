@@ -36,13 +36,26 @@ merges.
    picks the specs for a branch's changes), how to regenerate fixtures, and
    the baseline below. Keep the `focused:`, `full:` and `selector:` lines in
    the exact form the template shows: the `test-quiet` command reads them.
-3. **Record the baseline.** Run the full suite once on the default branch.
-   List every test that already fails, with its first error line, under
-   "Baseline" in `tests.md`. A card's executor treats these as known.
-4. **Check the tests are scoped** (next section) and record the result in
+3. **Record the baseline.** Run the full suite **twice** on the default
+   branch. List every test that fails in both runs, with its first error
+   line, under "Baseline" in `tests.md`. A card's executor treats these as
+   known.
+4. **Find flaky tests.** A test that passes in one run and fails in the
+   other is flaky. List them under "Flaky" in `tests.md`, file an issue for
+   a flakiness cleanup, and fix it before handing off work in the areas
+   those tests cover: a card's executor can't tell a flaky failure from a
+   real one, and must stop on either. Until then, keep that work yourself.
+5. **Check the tests are scoped** (next section) and record the result in
    `tests.md`.
-5. Open the PR. In the description, say what you found in the scoping check
-   and any cleanup you filed.
+6. Open the PR. In the description, say what you found in the scoping check
+   and the flaky tests, and any cleanup you filed.
+
+**In the code-container,** browser (e2e) tests run on the image's Chromium,
+whose path is in `$PW_CHROMIUM` (pass it as `executablePath` if the repo's
+Playwright config doesn't read that variable), with at most 3 workers
+(`--workers=3`): Docker has 3 GB. Put those in the `full:` and `focused:`
+commands in `tests.md`. If the repo's CI tests another browser (WebKit,
+say), note any test that fails only on Chromium.
 
 ## Scoped tests (at onboarding, and when an area changes a lot)
 

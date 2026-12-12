@@ -30,7 +30,7 @@ Mac (32 GB, Apple M6)
 | Default model | `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`, pinned to revision `b2ba2a3`. Mixture of experts, 3B active per token. 22.4 GB in memory with SSD N-gram Offload (35.2 GB without) | Beats Qwen3.8-27B on Qwen's coding benchmarks (DeepSWE 61.8 vs 42.2, Terminal Bench 21.2 vs 5.6, NL2Repo 51.7 vs 42.3) and is much faster: 3B active parameters instead of 27B, plus multi-token prediction (MTP) |
 | Fallback strong model | `qwen3.8:27b` on Ollama (dense, about 17 GB at 4-bit) | If Qwen4 or oMLX doesn't work out. Best coder that fits under Ollama; slow (about 12 tok/s) |
 | Fallback fast model | `qwen3-coder:30b` on Ollama (MoE, 3.3B active, about 19 GB) | Much quicker per token; good for small tasks |
-| Memory | GPU memory limit (`iogpu.wired_limit_mb`) raised from the default (about 75% of RAM, so about 24 GB) to 28 GB; oMLX's memory guard on custom, 27.5 GB; Docker at 2 GB with 1 GB swap; context 64K | Measured on 2026-12-11 (below): a 62K-token prompt peaked at 25.1 GB with the container running. oMLX's other guard levels subtract other apps' memory and refuse to load Qwen4 on 32 GB |
+| Memory | GPU memory limit (`iogpu.wired_limit_mb`) raised from the default (about 75% of RAM, so about 24 GB) to 28 GB; oMLX's memory guard on custom, 27.5 GB; Docker at 3 GB with 1 GB swap; context 64K | Measured on 2026-12-11 and 2026-12-12 (below): a 62K-token prompt peaked at 25.1 GB with the container running, and a 3-worker e2e suite fit in 3 GB even while Qwen4 read a 24K-token prompt. oMLX's other guard levels subtract other apps' memory and refuse to load Qwen4 on 32 GB |
 | Trust Remote Code | On, for the pinned model revision only | Qwen4's tokenizer and chat format ship as Python in the model repo and run on the Mac, outside the sandbox. Read at `b2ba2a3`: a tokenizer, a chat formatter and a tool-call parser, with no network calls, subprocesses or file writes beyond the usual vocabulary save. Read them again before moving to a new revision |
 | Network | Default-deny firewall + editable allowlist file | Limits where a hijacked agent can send secrets |
 | Code | Repos cloned into a container volume | Mac files stay out of reach |
@@ -42,7 +42,7 @@ Only one model fits in memory at a time, across both servers: never have a model
 
 ### Memory on 32 GB (measured 2026-12-11)
 
-Qwen4 loaded takes 21.2 GB. Measured with Docker at 2 GB and the container running, GPU limit 28 GB, oMLX custom ceiling 27.5 GB:
+Qwen4 loaded takes 21.2 GB. Qwen4 prompts, measured with the container running, GPU limit 28 GB, oMLX custom ceiling 27.5 GB:
 
 | Prompt | Time | oMLX peak | oMLX pressure | Swap written / read back |
 | --- | --- | --- | --- | --- |
@@ -53,7 +53,16 @@ Qwen4 loaded takes 21.2 GB. Measured with Docker at 2 GB and the container runni
 
 Generation runs at about 60 tokens per second on short prompts. oMLX reads a long prompt in smaller chunks to stay under its ceiling, so memory grows slowly with prompt length; at the earlier limits (26 GB GPU, 25 GB ceiling) a 45K prompt hit the hard limit and took 82 s. The container used about 310 MB with opencode running. Long prompts push about 1 GB of other apps' memory to swap with little read back, and macOS drops parts of the n-gram table from its file cache, which oMLX then re-reads from the SSD.
 
-What this means: the rest of the Mac gets about 5 GB during long prompts. Keep heavy apps (a browser tab of several GB, Keynote) closed while the agent works; watch `vm_stat 5` for steadily climbing swap traffic; browser (e2e) test suites don't fit in Docker's 2 GB. The n-gram table is read from the SSD, so keep the model on the internal SSD.
+Browser (e2e) tests in the container, measured on 2026-12-12 with Docker at 3 GB: a project's 314-test Playwright suite on Chromium with 3 workers.
+
+| Run | Time | Container peak | Mac minimum free | Swap written / read back |
+| --- | --- | --- | --- | --- |
+| E2E alone | 8.2 min | 2.57 of 2.9 GB | 9% | 788 MB / 33 MB |
+| E2E while Qwen4 reads a 24K-token prompt | 8.1 min | 2.59 of 2.9 GB | 8% | 759 MB / 434 MB |
+
+No processes were killed and no browsers crashed in either run. During the overlap Qwen4 answered in 51 s instead of 34 s. At 2 GB, the same suite with the default worker count ran out of memory and Linux killed processes in the container.
+
+What this means: the rest of the Mac gets about 5 GB during long prompts. Keep heavy apps (a browser tab of several GB, Keynote) closed while the agent works; watch `vm_stat 5` for steadily climbing swap traffic; run e2e suites with 3 workers. The n-gram table is read from the SSD, so keep the model on the internal SSD.
 
 ## Plan for the maintainer (one-time setup)
 
@@ -114,7 +123,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
 
    Watch Activity Monitor → Memory while it answers: memory pressure should stay green or yellow. oMLX's dashboard shows tokens per second.
 7. **Fallback: set up the Ollama models.** Tune Ollama, then restart it: context length 64K in Ollama's settings (or `launchctl setenv OLLAMA_CONTEXT_LENGTH 65536`); optional `launchctl setenv OLLAMA_FLASH_ATTENTION 1` and `launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0`. Then `ollama pull qwen3.8:27b`, `ollama pull qwen3-coder:30b` and `ollama run qwen3-coder:30b "write a bash one-liner that counts lines in *.py"`. Unload it afterwards (`ollama stop qwen3-coder:30b`) before using Qwen4.
-8. **Set Docker's memory to 2 GB and swap to 1 GB** (Settings → Resources; CPUs at the maximum). Qwen4 needs up to about 25 GB on long prompts. 2 GB is enough for the agents, edits and focused unit tests, not for browser (e2e) suites.
+8. **Set Docker's memory to 3 GB and swap to 1 GB** (Settings → Resources; CPUs at the maximum). Qwen4 needs up to about 25 GB on long prompts. 3 GB fits the agents plus an e2e suite with 3 workers (measured above).
 9. **Later, optional: protect this repo's main.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 10 and 13).
 10. **Create a narrow GitHub token.** Fine-grained, limited to the repos the agents work on: Contents, Pull requests and Issues read/write, Metadata read. Administration off. 90-day expiry. On private repos GitHub won't stop a push to main; the local guards do until step 13.
 11. **Hand the build to Claude Code** in this repo. `CLAUDE.md` points it at the build spec below.
@@ -134,8 +143,8 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
 
 | Path | Contents |
 | --- | --- |
-| `.devcontainer/Dockerfile` | The reference Dockerfile, plus opencode (`npm i -g @opencode/cli@<pinned>`; opencode 2.x moved there from `opencode-ai`, which is now the old 1.x line), OpenAI's Codex CLI (`npm i -g @openai/codex@<pinned>`) and Playwright's Chromium for e2e suites. Keep its GitHub CLI, zsh and git-delta. |
-| `.devcontainer/devcontainer.json` | The reference config: `NET_ADMIN`/`NET_RAW` caps and the firewall at `postStartCommand`. Named volumes for `/workspace`, `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.config/gh` and shell history. Set `OMLX_HOST=http://host.docker.internal:8000` and `OLLAMA_HOST=http://host.docker.internal:11434`, and `NODE_OPTIONS=--max-old-space-size=1536` (the reference's 4096 is more than Docker's 2 GB). Never set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and unset them if inherited, so both CLIs bill the subscriptions. Install the Claude Code VS Code extension. |
+| `.devcontainer/Dockerfile` | The reference Dockerfile, plus opencode (`npm i -g @opencode/cli@<pinned>`; opencode 2.x moved there from `opencode-ai`, which is now the old 1.x line), OpenAI's Codex CLI (`npm i -g @openai/codex@<pinned>`) and Playwright's Chromium for e2e suites, with a stable path to it in `PW_CHROMIUM` (`/usr/local/bin/playwright-chromium`). Projects run e2e on that Chromium whatever their Playwright version; CI keeps its own browsers (a project's CI tests WebKit). Keep its GitHub CLI, zsh and git-delta. |
+| `.devcontainer/devcontainer.json` | The reference config: `NET_ADMIN`/`NET_RAW` caps and the firewall at `postStartCommand`. Named volumes for `/workspace`, `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.config/gh` and shell history. Set `OMLX_HOST=http://host.docker.internal:8000` and `OLLAMA_HOST=http://host.docker.internal:11434`, and `NODE_OPTIONS=--max-old-space-size=2048` (the reference's 4096 is more than Docker's 3 GB). Never set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and unset them if inherited, so both CLIs bill the subscriptions. Install the Claude Code VS Code extension. |
 | `.devcontainer/init-firewall.sh` | The reference script, changed to read domains from `allowlist.txt` instead of a hard-coded list. Always allow the Mac on ports 8000 (oMLX) and 11434 (Ollama), and GitHub's published IP ranges. End by proving a blocked site fails and an allowed one works, as the reference does. |
 | `.devcontainer/allowlist.txt` | One domain per line, `#` comments. Seed: `api.anthropic.com`, `sentry.io` (`statsig.anthropic.com` dropped: it no longer resolves), `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `opencode.ai`, `models.dev`, `api.exa.ai`, `mcp.exa.ai`, `developer.mozilla.org`, `docs.python.org`, `nodejs.org`, plus OpenAI's API and sign-in domains for Codex from Codex's current docs (at least `api.openai.com`, `auth.openai.com`, `chatgpt.com`). Also `claude.ai`, `claude.com`, `platform.claude.com` (Claude subscription sign-in) and the reference's VS Code marketplace domains. Domains added with `allow` go to a second list in a Docker volume. |
 | `.devcontainer/opencode.json` | Two custom OpenAI-compatible providers (package `@opencode/ai/providers/openai-compatible` in opencode 2.x): `omlx` at `http://host.docker.internal:8000/v1` with model `qwen4-35b-a3b` (the default), and `ollama-mac` at `http://host.docker.internal:11434/v1` with `qwen3.8:27b` and `qwen3-coder:30b`. Tool calling on; context 65536, output 16384. The built-in `ollama` provider stays disabled, because it replaces configured models with discovered ones. Web search through Exa. Copied into `~/.config/opencode/` on create, keeping the model chosen with `model`. |
@@ -166,7 +175,7 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 | `.handoff/tests.md` | Focused and full test commands, the repo's focused-test selector if it has one (a project: `node scripts/e2e-specs.mjs`), how to regenerate fixtures, the baseline of tests already failing, and the result of the scoping check below. | The planner, once per repo |
 | Task card | One per handoff, posted as an issue comment headed `## Task card`. | The planner, per issue |
 
-**Onboarding a repo (planner, once).** Read the repo's docs. Write `AGENTS.md` and `.handoff/tests.md`. Run the test suite once and record failures as the baseline. Then check that the tests are scoped (below). Open a PR; the maintainer merges.
+**Onboarding a repo (planner, once).** Read the repo's docs. Write `AGENTS.md` and `.handoff/tests.md`. Run the full test suite twice and record failures as the baseline; tests that pass in one run and fail in the other are flaky. File a cleanup issue for flaky tests and fix them before handing off work in their area, as with scoping. Then check that the tests are scoped (below). Open a PR; the maintainer merges.
 
 **Scoped tests (planner, at onboarding).** A local model can only follow a task card if a change breaks the tests the card predicts and no others. So each rule should have one owning test, tests should reach UI controls by id rather than by assumed layout (which tab, which position), and each test should set up the state it reads rather than rely on defaults. To check, temporarily reorder something many tests touch, such as a tray's tabs, run the suite, and count the failures; don't commit the change. If many tests fail besides the owner, file and fix a scoping cleanup before handing off work in that area. a project #159 is the model: before it, rotating every module's tabs broke 38 tests; after it, only each module's one owning test. Record the result in `tests.md`.
 
@@ -217,7 +226,8 @@ Why: on a project #153 a local model could likely do the mechanical changes, but
 | Web research is limited to allowlisted sites | Add docs sites with `allow` as needed |
 | Local models fumble long multi-step tool use | Small, scoped task cards; planning stays with the frontier model |
 | Memory is tight: during long prompts the rest of the Mac gets about 5 GB, and about 1 GB goes to swap | Keep heavy apps closed while the agent works; watch `vm_stat 5`; if swap traffic climbs steadily, `model fast` |
-| Browser (e2e) test suites don't fit in Docker's 2 GB | Run them with Qwen4 unloaded and Docker's memory raised, or outside a handoff |
+| More than 3 e2e workers run out of memory in Docker's 3 GB (at 2 GB, the default worker count got processes killed) | `--workers=3` in each repo's `tests.md` commands |
+| The container tests e2e on Chromium while a project's CI may use WebKit, so a few results can differ | The planner notes Chromium-only failures in `tests.md`; CI stays the reference |
 | Two servers each holding a model don't fit | One at a time: `ollama stop <model>`, or unload in oMLX; `verify` warns |
 | Some models' tool calling breaks under a given server (Gemma 4 did under Ollama in April 2026); Qwen4's under oMLX is untested here | Stick to the tested models; rerun the smoke test after updating oMLX, Ollama, opencode or a model |
 | Trust Remote Code runs Python from the model repo on the Mac, outside the sandbox | Pinned revision, reviewed; read the `.py` files again before changing it |

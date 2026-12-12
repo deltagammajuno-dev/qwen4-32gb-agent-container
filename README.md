@@ -151,7 +151,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 
    4. Unload it before going back to Qwen4: `ollama stop qwen3-coder:30b`. Only one model fits in memory at a time.
 
-8. **Set Docker's memory to 2 GB and swap to 1 GB** (Docker Desktop → Settings → Resources; CPUs can stay at the maximum). Qwen4 needs about 25 GB of the Mac's 32 GB on long prompts, so Docker gets 2 GB. That's enough for the agents, edits and focused unit tests, not for browser (e2e) test suites: see "Local models".
+8. **Set Docker's memory to 3 GB and swap to 1 GB** (Docker Desktop → Settings → Resources; CPUs can stay at the maximum). Qwen4 needs about 25 GB of the Mac's 32 GB on long prompts. 3 GB fits the agents plus a browser (e2e) test suite with 3 workers, even while Qwen4 is busy: see "Local models".
 
 9. **Later, optional: protect this repo's `main`.** Not needed now: Claude maintains this repo and you merge its PRs. The guards that matter are for the project repos (steps 10 and 13).
 
@@ -220,7 +220,7 @@ Only one model fits in memory at a time, across both servers. When you switch:
 
 `verify` warns if both servers have a model loaded. It tests tool calling on the current model only; to test another, switch with `model` and run `verify` again.
 
-**Memory on a 32 GB Mac.** Measured on 2026-12-11 with Docker at 2 GB and the container running:
+**Memory on a 32 GB Mac.** Qwen4 prompts, measured on 2026-12-11 with the container running:
 
 | Prompt | Time to answer | oMLX peak | Swap written / read back |
 | --- | --- | --- | --- |
@@ -233,7 +233,16 @@ Short answers run at about 60 tokens per second. Long prompts push about 1 GB of
 
 - Keep the Mac lean: Chrome with a couple of tabs is fine, a heavy tab (several GB) isn't. Quit Keynote and other big apps.
 - Watch swap traffic with `vm_stat 5` in a Mac Terminal. If the swapins and swapouts columns climb steadily, memory is thrashing: close apps, or switch to `model fast`.
-- Browser (e2e) test suites don't fit in Docker's 2 GB. Run them with Qwen4 unloaded and Docker's memory raised, or outside a handoff.
+- Run browser (e2e) suites with **3 workers** (`--workers=3`) on the image's Chromium, whose path is in `$PW_CHROMIUM`. More workers run out of memory in the container.
+
+Browser (e2e) tests in the container, measured on 2026-12-12 with Docker at 3 GB: a project's 314-test Playwright suite on Chromium with 3 workers.
+
+| Run | Time | Container peak | Mac minimum free | Swap written / read back |
+| --- | --- | --- | --- | --- |
+| E2E alone | 8.2 min | 2.57 of 2.9 GB | 9% | 788 MB / 33 MB |
+| E2E while Qwen4 reads a 24K-token prompt | 8.1 min | 2.59 of 2.9 GB | 8% | 759 MB / 434 MB |
+
+No processes were killed and no browsers crashed in either run. During the overlap Qwen4 answered in 51 s instead of 34 s. At 2 GB, the same suite with the default worker count ran out of memory and Linux killed processes in the container.
 
 **oMLX's API key:** the container sends the key stored with `model omlx-key <key>` (step 12). If oMLX's key changes, or `model` says oMLX doesn't answer while it's running, store the key again.
 

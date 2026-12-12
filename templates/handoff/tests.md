@@ -51,6 +51,18 @@ executor treats these as known; anything else failing is a stop.
 
 <Or: "None.">
 
+## Flaky
+
+Tests that passed in one of the two baseline runs and failed in the other.
+Work in the areas they cover isn't handed off until the cleanup issue is
+fixed.
+
+| Test | Cleanup issue |
+| --- | --- |
+| <tests/e2e/bar.spec.ts › does another thing> | <#160> |
+
+<Or: "None.">
+
 ## Scoping check
 
 Done `<date>`: reordered `<what, e.g. every tray's tabs>`; `<N>` tests

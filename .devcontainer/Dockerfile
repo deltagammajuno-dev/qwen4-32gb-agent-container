@@ -87,7 +87,13 @@ RUN ARCH=$(dpkg --print-architecture) && \
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium && \
   chmod -R a+rX /opt/ms-playwright && \
+  ln -s "$(find /opt/ms-playwright -path '*/chrome-linux*/chrome' -type f | head -n1)" /usr/local/bin/playwright-chromium && \
+  /usr/local/bin/playwright-chromium --version && \
   apt-get clean && rm -rf /var/lib/apt/lists/* /root/.npm
+# A stable path to that Chromium, whatever its build number or CPU type.
+# Projects run their e2e suites on it, whatever Playwright version they use:
+# a project's config reads PW_CHROMIUM; others can pass it as executablePath.
+ENV PW_CHROMIUM=/usr/local/bin/playwright-chromium
 
 # Set up non-root user
 USER node
