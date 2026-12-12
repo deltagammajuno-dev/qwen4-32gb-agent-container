@@ -133,6 +133,16 @@ container.
 
 When the executor's PR is up:
 
+0. **Check which model ran.** `handoff` posts a "Local-model run stats"
+   comment on the PR (or on the issue, if the executor opened no PR). Its
+   Model row must name a local provider (`omlx` or `ollama-mac`). If it
+   shows a warning, or any other provider, the run didn't use the local
+   model: the card and code went to that provider, and the run says
+   nothing about the local model. Label it that way in the PR and in any
+   evaluation, and don't count it. If the comment is missing, run
+   `handoff --check` in the repo, which reads the same session record.
+   Use the other stats (turns, tool calls, failed calls, tokens, time) when
+   judging how well the card suited the local model.
 1. Read the test-expectation changes first, then the code. Any test edit the
    card didn't predict needs a reason.
 2. Run the full suite once. Compare failures with the baseline in `tests.md`.

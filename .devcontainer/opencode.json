@@ -12,8 +12,19 @@
       "models": {
         "qwen4-35b-a3b": {
           "name": "Qwen4 35B-A3B (default)",
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-          "limit": { "context": 65536, "output": 16384 }
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 65536,
+            "output": 16384
+          }
         }
       }
     },
@@ -27,19 +38,50 @@
       "models": {
         "qwen3.8:27b": {
           "name": "Qwen3.8 27B (fallback, strong)",
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-          "limit": { "context": 65536, "output": 16384 }
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 65536,
+            "output": 16384
+          }
         },
         "qwen3-coder:30b": {
           "name": "Qwen3 Coder 30B (fallback, fast)",
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-          "limit": { "context": 65536, "output": 16384 }
+          "capabilities": {
+            "tools": true,
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 65536,
+            "output": 16384
+          }
         }
       }
     }
   },
-  "disabled_providers": ["ollama"],
-  "websearch": { "provider": "exa" },
+  "enabled_providers": [
+    "omlx",
+    "ollama-mac"
+  ],
+  "disabled_providers": [
+    "ollama",
+    "opencode"
+  ],
+  "websearch": {
+    "provider": "exa"
+  },
   "update": "disable",
   "share": "disabled"
 }

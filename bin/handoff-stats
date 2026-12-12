@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// handoff-stats: report on an opencode session, as Markdown, for review.
+//
+//   handoff-stats [--dir DIR] [--since MS] [--issue N] [--branch B]
+//                 [--mode M] [--wall SECONDS] [--exit CODE]
+//
+// Reads the newest opencode session in DIR (default: the current directory)
+// created at or after --since (milliseconds since 1970; default: any), from
+// ~/.local/share/opencode/opencode.db. Prints which model(s) actually ran,
+// turns, tool calls, tokens, timings and the branch's changes.
+//
+// Exit status: 0 if every turn ran on a local model, 2 if any didn't,
+// 3 if no session was found. `handoff` runs this after each run and posts
+// the report on the PR (or the issue).
+"use strict";
+const { DatabaseSync } = require("node:sqlite");
+const { execFileSync } = require("node:child_process");
+const path = require("node:path");
+
+const LOCAL_PROVIDERS = ["omlx", "ollama-mac"];
+const DB = path.join(process.env.HOME, ".local/share/opencode/opencode.db");
+
+const args = {};
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i += 2) {
+  const key = argv[i].replace(/^--/, "");
+  args[key] = argv[i + 1];
+}
+const dir = args.dir || process.cwd();
+const since = Number(args.since || 0);
+
+let db;
+try {
+  db = new DatabaseSync(DB, { readOnly: true });
+} catch {
+  console.error(`handoff-stats: no opencode database at ${DB} (opencode hasn't run here yet)`);
+  process.exit(3);
+}
+const session = db
+  .prepare(
+    "select * from session_v2 where directory = ? and time_created >= ? order by time_created desc limit 1",
+  )
+  .get(dir, since);
+if (!session) {
+  console.error(`handoff-stats: no opencode session found in ${dir}`);
+  process.exit(3);
+}
+
+const json = (s) => {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return {};
+  }
+};
+const messages = db
+  .prepare("select type, data from session_message where session_id = ? order by seq")
+  .all(session.id)
+  .map((m) => ({ type: m.type, ...json(m.data) }));
+const parts = db
+  .prepare("select type, data from session_part where session_id = ? order by message_id, ordinal")
+  .all(session.id)
+  .map((p) => ({ type: p.type, ...json(p.data) }));
+
+// Which models ran: every assistant turn records its own.
+const assistant = messages.filter((m) => m.type === "assistant");
+const modelCounts = {};
+for (const m of assistant) {
+  const ref = m.model ? `${m.model.providerID}/${m.model.id}` : "unknown";
+  modelCounts[ref] = (modelCounts[ref] || 0) + 1;
+}
+const sessionModel = json(session.model);
+if (!assistant.length && sessionModel.providerID) {
+  modelCounts[`${sessionModel.providerID}/${sessionModel.id}`] = 0;
+}
+const refs = Object.keys(modelCounts);
+const nonLocal = refs.filter((r) => !LOCAL_PROVIDERS.includes(r.split("/")[0]));
+
+// Tool calls.
+const tools = parts.filter((p) => p.type === "tool");
+const byTool = {};
+let toolErrors = 0;
+for (const t of tools) {
+  const name = t.name || t.tool || "unknown";
+  byTool[name] = (byTool[name] || 0) + 1;
+  if (t.state && t.state.status === "error") toolErrors++;
+}
+
+// Timings from each assistant turn: model time and time to first token.
+let modelMs = 0;
+let streamMs = 0;
+const ttft = [];
+for (const m of assistant) {
+  const t = m.time || {};
+  if (t.created && t.completed) modelMs += t.completed - t.created;
+  if (t.firstToken && t.completed) streamMs += t.completed - t.firstToken;
+  if (t.created && t.firstToken) ttft.push(t.firstToken - t.created);
+}
+ttft.sort((a, b) => a - b);
+const median = ttft.length ? ttft[Math.floor(ttft.length / 2)] : null;
+const outTokens = (session.tokens_output || 0) + (session.tokens_reasoning || 0);
+const tps = streamMs > 0 ? outTokens / (streamMs / 1000) : null;
+
+// The branch's changes against the default branch.
+let changes = "unknown";
+try {
+  const base = execFileSync("git", ["-C", dir, "merge-base", "HEAD", "origin/HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const shortstat = execFileSync("git", ["-C", dir, "diff", "--shortstat", `${base}...HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const commits = execFileSync("git", ["-C", dir, "rev-list", "--count", `${base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  changes = `${commits} commit(s)${shortstat ? `; ${shortstat}` : "; no file changes"}`;
+} catch {
+  // not a git repo, or no origin/HEAD
+}
+
+const fmtDuration = (s) => {
+  if (s == null || isNaN(s)) return "unknown";
+  s = Math.round(s);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${m}m ${s % 60}s` : m ? `${m}m ${s % 60}s` : `${s}s`;
+};
+const n = (x) => (x || 0).toLocaleString("en-US");
+
+const lines = [];
+lines.push("## Local-model run stats");
+lines.push("");
+if (nonLocal.length) {
+  lines.push(
+    `> [!WARNING]\n> **Not a local-model run.** ${nonLocal.join(", ")} is not a local provider, so the card and repo code went to it. Don't count this run as a local-model result.`,
+  );
+  lines.push("");
+}
+lines.push("| | |");
+lines.push("| --- | --- |");
+if (args.issue) lines.push(`| Issue | #${args.issue} |`);
+if (args.branch) lines.push(`| Branch | \`${args.branch}\` |`);
+lines.push(
+  `| Model | ${refs.map((r) => `\`${r}\`${LOCAL_PROVIDERS.includes(r.split("/")[0]) ? " (local)" : " (**not local**)"}${modelCounts[r] ? `, ${modelCounts[r]} turn${modelCounts[r] === 1 ? "" : "s"}` : ""}`).join("; ")} |`,
+);
+if (args.mode) lines.push(`| Mode | ${args.mode} |`);
+lines.push(`| Outcome | ${args.exit != null ? `exit ${args.exit}` : "n/a"}; session ${session.idle_outcome || "unknown"} |`);
+if (args.wall) lines.push(`| Wall-clock time | ${fmtDuration(Number(args.wall))} |`);
+lines.push(`| Model time | ${fmtDuration(modelMs / 1000)}${median != null ? `; median time to first token ${(median / 1000).toFixed(1)} s` : ""} |`);
+lines.push(`| Output speed | ${tps ? `about ${tps.toFixed(1)} tokens/s while streaming` : "unknown"} |`);
+const prompts = messages.filter((m) => m.type === "user").length;
+lines.push(`| Turns | ${assistant.length} model turn${assistant.length === 1 ? "" : "s"}, ${prompts} prompt${prompts === 1 ? "" : "s"} |`);
+lines.push(
+  `| Tool calls | ${tools.length}${toolErrors ? ` (${toolErrors} failed)` : ""}${tools.length ? `: ${Object.entries(byTool).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""} |`,
+);
+lines.push(
+  `| Tokens | ${n(session.tokens_input)} in, ${n(session.tokens_output)} out, ${n(session.tokens_reasoning)} reasoning, ${n(session.tokens_cache_read)} cache read |`,
+);
+lines.push(`| Changes on the branch | ${changes} |`);
+lines.push(`| Session | \`${session.id}\`, "${(session.title || "").replace(/\|/g, "/")}" |`);
+lines.push("");
+lines.push("<sub>Posted by `handoff` from opencode's session record.</sub>");
+
+console.log(lines.join("\n"));
+process.exit(nonLocal.length ? 2 : 0);
