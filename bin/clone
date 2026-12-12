@@ -2,7 +2,7 @@
 # clone owner/repo         clone into /workspace/repo
 # clone --fork owner/repo  fork to the signed-in GitHub account and clone the
 #                          fork; the original becomes the `upstream` remote
-#                          (for the bot-account stage, README step 9)
+#                          (for the bot-account stage, README step 13)
 #
 # Afterwards it checks the repo for the handoff kit and for anything that
 # would bypass the pre-push guard.

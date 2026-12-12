@@ -5,7 +5,7 @@
 #   model qwen4           Qwen4 35B-A3B on oMLX (the default)
 #   model strong          qwen3.8:27b on Ollama (fallback)
 #   model fast            qwen3-coder:30b on Ollama (fallback)
-#   model omlx-key <key>  store an oMLX API key, if oMLX asks for one
+#   model omlx-key <key>  store oMLX's API key (the oMLX app requires one)
 #
 # Only one model fits in the Mac's memory at a time, across both servers.
 set -euo pipefail
