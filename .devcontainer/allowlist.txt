@@ -26,8 +26,9 @@ api.openai.com
 auth.openai.com
 chatgpt.com
 
-# opencode: its site and the model catalog it loads at startup.
-opencode.ai
+# opencode: the model catalog it loads at startup. opencode.ai is deliberately
+# NOT allowed: it serves OpenCode's hosted models (Zen, the free "big-pickle"),
+# so blocking it keeps a run from ever reaching a cloud model by accident.
 models.dev
 # Web search through Exa (opencode calls https://mcp.exa.ai/mcp).
 api.exa.ai

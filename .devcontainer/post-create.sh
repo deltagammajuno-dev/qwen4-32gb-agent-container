@@ -29,6 +29,10 @@ mv "$oc_conf.tmp" "$oc_conf"
 chmod 600 "$oc_conf"
 echo "opencode config installed at $oc_conf (model: $(jq -r .model "$oc_conf"))"
 
+# opencode's shared background service has its own environment: hide the
+# free cloud models there too, so nothing can fall back to them.
+opencode service set env OPENCODE_DISABLE_FREE_MODELS 1 >/dev/null 2>&1 || true
+
 # Codex: install the config only if there isn't one, so later edits stay.
 codex_conf="$HOME/.codex/config.toml"
 mkdir -p "$HOME/.codex"

@@ -115,6 +115,27 @@ if [ "$omlx_up" -eq 1 ] && [ "$ollama_up" -eq 1 ]; then
     fi
 fi
 
+section "Local models only"
+listed=""
+for attempt in 1 2 3; do  # the background service's first answer can be empty while it starts
+    listed="$(timeout 120 opencode models 2>/dev/null | grep -E '^[A-Za-z0-9._-]+/' || true)"
+    [ -n "$listed" ] && break
+    sleep 5
+done
+cloud="$(printf '%s\n' "$listed" | grep -vE '^(omlx|ollama-mac)/' | grep -v '^$' || true)"
+if [ -z "$listed" ]; then
+    warn "opencode listed no models (is its background service running?)"
+elif [ -n "$cloud" ]; then
+    fail "opencode offers non-local models, which a run could fall back to: $(printf '%s ' $cloud | cut -c1-200)"
+else
+    pass "opencode offers only local models ($(printf '%s\n' "$listed" | wc -l | tr -d ' '))"
+fi
+if jq -e '[.policies[]? | select(.action == "provider.use" and .resource == "*" and .effect == "deny")] | length > 0' /etc/opencode/opencode.json >/dev/null 2>&1; then
+    pass "opencode's system policy allows only the local providers"
+else
+    fail "/etc/opencode/opencode.json has no provider.use deny-all policy"
+fi
+
 section "Tool calling on the default model"
 if [ "$quick" -eq 1 ]; then
     skip "smoke test (--quick)"

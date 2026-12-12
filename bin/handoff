@@ -7,11 +7,26 @@
 #
 # Options:
 #   --print     show the card and branch, change nothing
-#   --run       run non-interactively (`opencode run`) instead of the TUI
+#   --run       run non-interactively (`opencode run --model ...`)
+#   --mini      opencode's minimal interactive screen, which takes --model
+#   --check     report on this repo's latest opencode session (no posting)
+#
+# It only ever runs on a local model (providers omlx or ollama-mac): it
+# refuses any other, and uses a private opencode server (--standalone, not
+# the shared background service). Afterwards `handoff-stats` reads the
+# session from opencode's database: which model(s) actually ran, turns,
+# tool calls, tokens and timings. The report is posted as a comment on the
+# branch's PR (or on the issue if there is no PR yet), for the planner's
+# review, and warns loudly if any turn didn't run on a local model.
 set -euo pipefail
 
+LOCAL_PROVIDERS="omlx ollama-mac"
+OC_CONF="$HOME/.config/opencode/opencode.json"
+OC_DB="$HOME/.local/share/opencode/opencode.db"
+
 usage() {
-    echo "Usage: handoff [--print|--run] <issue-number>" >&2
+    echo "Usage: handoff [--print|--run|--mini] <issue-number>" >&2
+    echo "       handoff --check" >&2
     exit 1
 }
 
@@ -19,10 +34,27 @@ mode=tui
 case "${1:-}" in
     --print) mode=print; shift ;;
     --run) mode=run; shift ;;
+    --mini) mode=mini; shift ;;
+    --check)
+        root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+        exec handoff-stats --dir "$root" ;;
 esac
 [ $# -eq 1 ] || usage
 issue="${1#\#}"
 [[ "$issue" =~ ^[0-9]+$ ]] || usage
+
+# Refuse anything but a local model before touching the repo.
+if [ "$mode" != print ]; then
+    model="$(jq -r '.model // empty' "$OC_CONF" 2>/dev/null || true)"
+    if [ -z "$model" ]; then
+        echo "handoff: no model set in $OC_CONF; run: model qwen4" >&2
+        exit 1
+    fi
+    if [[ " $LOCAL_PROVIDERS " != *" ${model%%/*} "* ]]; then
+        echo "handoff: refusing $model: not a local model (providers: $LOCAL_PROVIDERS)." >&2
+        exit 1
+    fi
+fi
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || {
     echo "handoff: run this inside a project clone (cd /workspace/<repo>)." >&2
@@ -87,9 +119,43 @@ prompt="You are the executor for issue #$issue. Read AGENTS.md first, then follo
 $card"
 
 echo "Branch $branch; card saved to $card_file"
-echo "Model: $(jq -r '.model' "$HOME/.config/opencode/opencode.json" 2>/dev/null || echo default)"
-if [ "$mode" = run ]; then
-    exec opencode run --title "handoff #$issue" "$prompt"
-else
-    exec opencode --prompt "$prompt"
+echo "Model: $model"
+start_s=$(date +%s)
+start_ms=$(( start_s * 1000 - 1000 ))
+dir="$PWD"
+status=0
+case "$mode" in
+    run)  opencode run --standalone --model "$model" --title "handoff #$issue" "$prompt" || status=$? ;;
+    mini) opencode mini --standalone --model "$model" --prompt "$prompt" || status=$? ;;
+    *)    # The full screen has no --model flag in opencode 2.4.3: the model
+          # comes from the config, and the system policies allow only local
+          # providers.
+          opencode --standalone --prompt "$prompt" || status=$? ;;
+esac
+wall=$(( $(date +%s) - start_s ))
+
+# Report on the session, and post it where the review happens.
+echo
+stats_file="${TMPDIR:-/tmp}/handoff-$(basename "$dir")-$issue-stats.md"
+stats_status=0
+handoff-stats --dir "$dir" --since "$start_ms" --issue "$issue" --branch "$branch" \
+    --mode "$mode" --wall "$wall" --exit "$status" > "$stats_file" || stats_status=$?
+if [ "$stats_status" -eq 3 ]; then
+    echo "handoff: no opencode session found; nothing to report." >&2
+    exit "$(( status ? status : 1 ))"
 fi
+cat "$stats_file"
+echo
+pr="$(gh pr list --head "$branch" --state all --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+if [ -n "$pr" ]; then
+    gh pr comment "$pr" --body-file "$stats_file" >/dev/null && echo "handoff: stats posted on PR #$pr." ||
+        echo "handoff: couldn't post the stats; they're in $stats_file" >&2
+else
+    gh issue comment "$issue" --body-file "$stats_file" >/dev/null && echo "handoff: no PR yet; stats posted on issue #$issue." ||
+        echo "handoff: couldn't post the stats; they're in $stats_file" >&2
+fi
+if [ "$stats_status" -eq 2 ]; then
+    echo "handoff: WARNING: this run did not use only the local model (see the stats)." >&2
+    exit 2
+fi
+exit "$status"

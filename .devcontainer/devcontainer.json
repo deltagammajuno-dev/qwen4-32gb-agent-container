@@ -64,7 +64,8 @@
     "OMLX_HOST": "http://host.docker.internal:8000",
     "OLLAMA_HOST": "http://host.docker.internal:11434",
     "DISABLE_AUTOUPDATER": "1",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "OPENCODE_DISABLE_FREE_MODELS": "1"
   },
   // VS Code forwards the Mac's SSH agent into containers; don't let
   // terminals and extensions use it. (Its git credential helper is switched

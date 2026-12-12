@@ -2,6 +2,21 @@
   "$schema": "https://opencode.ai/config.json",
   "policies": [
     {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "omlx",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "ollama-mac",
+      "effect": "allow"
+    },
+    {
       "action": "tool.use",
       "resource": "shell:git push * main",
       "effect": "deny"

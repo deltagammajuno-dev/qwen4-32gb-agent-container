@@ -341,8 +341,11 @@ The flow:
 1. `clone owner/repo`. If the repo has no `.handoff/`, say yes to copying in `PLANNER.md`.
 2. Start `claude` (or `codex`) in the repo and ask it to onboard the repo by following `.handoff/PLANNER.md`. It opens a PR; you merge it.
 3. For an issue, ask the planner to write a task card. It posts it on the issue.
-4. `handoff <issue>` checks out the card's branch and starts opencode with the card. `handoff --print <issue>` shows the card without changing anything; `handoff --run <issue>` runs without the interactive screen.
-5. The local model opens a PR. Ask the planner to review it. You merge.
+4. `handoff <issue>` checks out the card's branch and starts opencode with the card. `handoff --print <issue>` shows the card without changing anything; `handoff --run <issue>` runs without the interactive screen; `handoff --mini <issue>` uses opencode's minimal screen.
+5. When the run ends, `handoff` posts a **"Local-model run stats"** comment on the PR (or on the issue, if there's no PR): which model actually ran, turns, tool calls, tokens and timings. It warns loudly if any of it ran on a model that isn't local. `handoff --check` shows the same report for the repo's latest session.
+6. The local model opens a PR. Ask the planner to review it, starting from the stats comment. You merge.
+
+`handoff` only ever runs a local model. It refuses any other, and opencode itself is locked to the local providers: the free cloud models are switched off, and `opencode.ai` is blocked by the firewall.
 
 ## Editing the allowlist
 
