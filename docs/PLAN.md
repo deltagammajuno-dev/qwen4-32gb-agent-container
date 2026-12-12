@@ -1,15 +1,15 @@
 # code-container plan
 
-Decided with the maintainer on 2026-12-01; local models revised on 2026-12-10 (Qwen4 on oMLX as the default, the Ollama models kept as the fallback). The editable copy of this plan is the Claude doc "Local LLM Dev Container Plan"; this file is the repo's snapshot for the build. Where the two disagree, ask the maintainer.
+The design record for this repo: what was decided, why, and what was measured. Decided on 2026-12-01; local models revised on 2026-12-10 (Qwen4 on oMLX as the default, the Ollama models kept as the fallback). `README.md` has the setup steps.
 
 ## Overview
 
-One private repo holds a VS Code dev container, based on Anthropic's reference container. It runs a frontier planner (Claude Code or OpenAI's Codex CLI, each on its own subscription) and opencode on local models side by side, behind a default-deny firewall with an allowlist the maintainer edits. The local models run natively on the Mac, using the Apple GPU, through one of two model servers: **oMLX** running Qwen4-35B-A3B (the default) or **Ollama** running two smaller Qwen models (the fallback). The container reaches them at `host.docker.internal:8000` (oMLX) and `host.docker.internal:11434` (Ollama).
+This repo holds a VS Code dev container, based on Anthropic's reference container. It runs a frontier planner (Claude Code or OpenAI's Codex CLI, each on its own subscription) and opencode on local models side by side, behind a default-deny firewall with an allowlist you edit. The local models run natively on the Mac, using the Apple GPU, through one of two model servers: **oMLX** running Qwen4-35B-A3B (the default) or **Ollama** running two smaller Qwen models (the fallback). The container reaches them at `host.docker.internal:8000` (oMLX) and `host.docker.internal:11434` (Ollama).
 
-The sandbox contains the agents: their shell commands, file edits and web fetches. Projects are cloned fresh into a container volume, never mounted from the Mac. At first, local guards in the container keep the agents off `main`, backed by a narrow token. A later step moves the agents to a bot account that GitHub itself blocks from pushing to the maintainer's repos.
+The sandbox contains the agents: their shell commands, file edits and web fetches. Projects are cloned fresh into a container volume, never mounted from the Mac. At first, local guards in the container keep the agents off `main`, backed by a narrow token. A later step moves the agents to a bot account that GitHub itself blocks from pushing to your repos.
 
 ```
-Mac (32 GB, Apple M6)
+Mac (32 GB, Apple silicon)
 ├── oMLX (Apple GPU, MLX): Qwen4-35B-A3B oQ4e + MTP, n-gram table on SSD    ← default
 ├── Ollama (Apple GPU): qwen3.8:27b (strong), qwen3-coder:30b (fast)        ← fallback
 └── Docker Desktop
@@ -34,8 +34,8 @@ Mac (32 GB, Apple M6)
 | Trust Remote Code | On, for the pinned model revision only | Qwen4's tokenizer and chat format ship as Python in the model repo and run on the Mac, outside the sandbox. Read at `b2ba2a3`: a tokenizer, a chat formatter and a tool-call parser, with no network calls, subprocesses or file writes beyond the usual vocabulary save. Read them again before moving to a new revision |
 | Network | Default-deny firewall + editable allowlist file | Limits where a hijacked agent can send secrets |
 | Code | Repos cloned into a container volume | Mac files stay out of reach |
-| GitHub | Now: narrow token + local guards (pre-push hook, deny rules). Later: bot account in a free org | Simple to start; GitHub enforcement added later at no cost; the maintainer merges |
-| Runtime | Docker Desktop + VS Code Dev Containers | What the maintainer already uses |
+| GitHub | Now: narrow token + local guards (pre-push hook, deny rules). Later: bot account in a free org | Simple to start; GitHub enforcement added later at no cost; you merge |
+| Runtime | Docker Desktop + VS Code Dev Containers | Common on macOS, and VS Code's container support is mature |
 | Repo | This repo, private; protecting `main` can wait | Mostly maintained by Claude, so it needs less scrutiny than the project repos the local models will work in |
 
 Only one model fits in memory at a time, across both servers: never have a model loaded in oMLX and in Ollama at once. Ollama unloads a model after 5 idle minutes; `ollama stop <model>` unloads it at once. In oMLX, unload from the menu bar app or the admin page.
@@ -53,7 +53,7 @@ Qwen4 loaded takes 21.2 GB. Qwen4 prompts, measured with the container running, 
 
 Generation runs at about 60 tokens per second on short prompts. oMLX reads a long prompt in smaller chunks to stay under its ceiling, so memory grows slowly with prompt length; at the earlier limits (26 GB GPU, 25 GB ceiling) a 45K prompt hit the hard limit and took 82 s. The container used about 310 MB with opencode running. Long prompts push about 1 GB of other apps' memory to swap with little read back, and macOS drops parts of the n-gram table from its file cache, which oMLX then re-reads from the SSD.
 
-Browser (e2e) tests in the container, measured on 2026-12-12 with Docker at 3 GB: a project's 314-test Playwright suite on Chromium with 3 workers.
+Browser (e2e) tests in the container, measured on 2026-12-12 with Docker at 3 GB: a web app's 314-test Playwright suite on Chromium with 3 workers.
 
 | Run | Time | Container peak | Mac minimum free | Swap written / read back |
 | --- | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ No processes were killed and no browsers crashed in either run. During the overl
 
 What this means: the rest of the Mac gets about 5 GB during long prompts. Keep heavy apps (a browser tab of several GB, Keynote) closed while the agent works; watch `vm_stat 5` for steadily climbing swap traffic; run e2e suites with 3 workers. The n-gram table is read from the SSD, so keep the model on the internal SSD.
 
-## Plan for the maintainer (one-time setup)
+## Setup (one time)
 
 Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you already have Ollama, so do it now or only if Qwen4 doesn't work out.
 
@@ -133,7 +133,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
     - `git config --global user.name` and `user.email`.
     - `model omlx-key <key>` with oMLX's API key, then `model` (should show Qwen4 served).
     - `verify --repo owner/repo`.
-13. **Later: let GitHub enforce the rules.** Create a free GitHub organization and transfer the product repos into it; allow forking of private repos; create a second GitHub account for the agents (e.g. `my-agent-bot`, with two-factor auth) and give it the **Triage** role, base permission No access; in the container, `gh auth login` as the bot and use `clone --fork`. PRs then come from the bot's forks; the maintainer merges as themselves.
+13. **Later: let GitHub enforce the rules.** Create a free GitHub organization and transfer the product repos into it; allow forking of private repos; create a second GitHub account for the agents (e.g. `my-agent-bot`, with two-factor auth) and give it the **Triage** role, base permission No access; in the container, `gh auth login` as the bot and use `clone --fork`. PRs then come from the bot's forks; you merge as yourself.
 
 ## Build spec (for the agent building this repo)
 
@@ -143,7 +143,7 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
 
 | Path | Contents |
 | --- | --- |
-| `.devcontainer/Dockerfile` | The reference Dockerfile, plus opencode (`npm i -g @opencode/cli@<pinned>`; opencode 2.x moved there from `opencode-ai`, which is now the old 1.x line), OpenAI's Codex CLI (`npm i -g @openai/codex@<pinned>`) and Playwright's Chromium for e2e suites, with a stable path to it in `PW_CHROMIUM` (`/usr/local/bin/playwright-chromium`). Projects run e2e on that Chromium whatever their Playwright version; CI keeps its own browsers (a project's CI tests WebKit). Keep its GitHub CLI, zsh and git-delta. |
+| `.devcontainer/Dockerfile` | The reference Dockerfile, plus opencode (`npm i -g @opencode/cli@<pinned>`; opencode 2.x moved there from `opencode-ai`, which is now the old 1.x line), OpenAI's Codex CLI (`npm i -g @openai/codex@<pinned>`) and Playwright's Chromium for e2e suites, with a stable path to it in `PW_CHROMIUM` (`/usr/local/bin/playwright-chromium`). Projects run e2e on that Chromium whatever their Playwright version; CI keeps its own browsers (a project's CI may test WebKit, for example). Keep its GitHub CLI, zsh and git-delta. |
 | `.devcontainer/devcontainer.json` | The reference config: `NET_ADMIN`/`NET_RAW` caps and the firewall at `postStartCommand`. Named volumes for `/workspace`, `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.config/gh` and shell history. Set `OMLX_HOST=http://host.docker.internal:8000` and `OLLAMA_HOST=http://host.docker.internal:11434`, and `NODE_OPTIONS=--max-old-space-size=2048` (the reference's 4096 is more than Docker's 3 GB). Never set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and unset them if inherited, so both CLIs bill the subscriptions. Install the Claude Code VS Code extension. |
 | `.devcontainer/init-firewall.sh` | The reference script, changed to read domains from `allowlist.txt` instead of a hard-coded list. Always allow the Mac on ports 8000 (oMLX) and 11434 (Ollama), and GitHub's published IP ranges. End by proving a blocked site fails and an allowed one works, as the reference does. |
 | `.devcontainer/allowlist.txt` | One domain per line, `#` comments. Seed: `api.anthropic.com`, `sentry.io` (`statsig.anthropic.com` dropped: it no longer resolves), `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `opencode.ai`, `models.dev`, `api.exa.ai`, `mcp.exa.ai`, `developer.mozilla.org`, `docs.python.org`, `nodejs.org`, plus OpenAI's API and sign-in domains for Codex from Codex's current docs (at least `api.openai.com`, `auth.openai.com`, `chatgpt.com`). Also `claude.ai`, `claude.com`, `platform.claude.com` (Claude subscription sign-in) and the reference's VS Code marketplace domains. Domains added with `allow` go to a second list in a Docker volume. |
@@ -166,18 +166,18 @@ Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the Ollama fallback; you alrea
 
 Every project repo gets a small kit so a frontier model (Claude or any other) can prepare work for the local model, and the local model can pick it up without reading the project's full docs. Plain markdown and shell, nothing tied to one vendor.
 
-Why: on a project #153 a local model could likely do the mechanical changes, but that repo's `CLAUDE.md` (703 lines) and `SPEC.md` (2,278 lines) would fill most of a 64K context, and deciding which of 11 failed e2e tests were expected took judgment. The planner reads and judges once, then hands over a short card.
+Why: in a real project, a local model could likely do an issue's mechanical changes, but the repo's `CLAUDE.md` (about 700 lines) and spec (about 2,300 lines) would fill most of a 64K context, and deciding which of 11 failed e2e tests were expected took judgment. The planner reads and judges once, then hands over a short card.
 
 | File | What it is | Who writes it |
 | --- | --- | --- |
 | `.handoff/PLANNER.md` | Instructions for the planner, whatever tool it runs in. It starts by reading the project's full docs (`CLAUDE.md`, the spec), because Codex and opencode load only the short `AGENTS.md`. Then: onboarding a repo, when to hand off, the task card format, how to review. | Copied from this repo, same in every project |
 | `AGENTS.md` (project root) | The local agent's brief, about 150 lines at most: the project in three lines, commands, layout, test helpers with one short example, the hard rules. | The planner, once per repo |
-| `.handoff/tests.md` | Focused and full test commands, the repo's focused-test selector if it has one (a project: `node scripts/e2e-specs.mjs`), how to regenerate fixtures, the baseline of tests already failing, and the result of the scoping check below. | The planner, once per repo |
+| `.handoff/tests.md` | Focused and full test commands, the repo's focused-test selector if it has one (for example `node scripts/e2e-specs.mjs`), how to regenerate fixtures, the baseline of tests already failing, and the result of the scoping check below. | The planner, once per repo |
 | Task card | One per handoff, posted as an issue comment headed `## Task card`. | The planner, per issue |
 
-**Onboarding a repo (planner, once).** Read the repo's docs. Write `AGENTS.md` and `.handoff/tests.md`. Run the full test suite twice and record failures as the baseline; tests that pass in one run and fail in the other are flaky. File a cleanup issue for flaky tests and fix them before handing off work in their area, as with scoping. Then check that the tests are scoped (below). Open a PR; the maintainer merges.
+**Onboarding a repo (planner, once).** Read the repo's docs. Write `AGENTS.md` and `.handoff/tests.md`. Run the full test suite twice and record failures as the baseline; tests that pass in one run and fail in the other are flaky. File a cleanup issue for flaky tests and fix them before handing off work in their area, as with scoping. Then check that the tests are scoped (below). Open a PR; you merge.
 
-**Scoped tests (planner, at onboarding).** A local model can only follow a task card if a change breaks the tests the card predicts and no others. So each rule should have one owning test, tests should reach UI controls by id rather than by assumed layout (which tab, which position), and each test should set up the state it reads rather than rely on defaults. To check, temporarily reorder something many tests touch, such as a tray's tabs, run the suite, and count the failures; don't commit the change. If many tests fail besides the owner, file and fix a scoping cleanup before handing off work in that area. a project #159 is the model: before it, rotating every module's tabs broke 38 tests; after it, only each module's one owning test. Record the result in `tests.md`.
+**Scoped tests (planner, at onboarding).** A local model can only follow a task card if a change breaks the tests the card predicts and no others. So each rule should have one owning test, tests should reach UI controls by id rather than by assumed layout (which tab, which position), and each test should set up the state it reads rather than rely on defaults. To check, temporarily reorder something many tests touch, such as a tray's tabs, run the suite, and count the failures; don't commit the change. If many tests fail besides the owner, file and fix a scoping cleanup before handing off work in that area. For example, in one project, rotating every module's tabs broke 38 tests before its scoping cleanup; after it, only each module's one owning test. Record the result in `tests.md`.
 
 **When to hand off.** Hand off well-specified changes to a known set of files, about 300 changed lines or fewer, with tests that follow existing patterns. Keep with the planner: design or UX judgment, unclear requirements, shared architecture, docs in the repo's house style, and deciding whether a failing test is a regression. Split bigger work into cards that each end with focused tests green.
 

@@ -1,6 +1,6 @@
 # code-container
 
-A VS Code dev container for the maintainer's coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models served on the Mac host (Qwen4 on oMLX by default, Ollama as the fallback), behind a default-deny firewall with an editable allowlist.
+A VS Code dev container for coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models served on the Mac host (Qwen4 on oMLX by default, Ollama as the fallback), behind a default-deny firewall with an editable allowlist.
 
 ## Read first
 
@@ -8,7 +8,7 @@ A VS Code dev container for the maintainer's coding agents: a frontier planner (
 
 ## How to work here
 
-- The maintainer is the product owner and merges every PR. Work on a branch, open a PR, stop.
+- The maintainer (whoever owns this copy of the repo) merges every PR. Work on a branch, open a PR, stop.
 - Never push to `main` or force-push.
 - No CI on branches (prerelease). Don't add CI.
 - Fetch Anthropic's current reference dev container (`anthropics/claude-code`, `.devcontainer/`) before writing those files; don't reproduce them from memory. Check Codex CLI's and opencode's current docs for install, config and sign-in details.

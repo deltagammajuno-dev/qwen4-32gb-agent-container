@@ -25,7 +25,7 @@
 
 <Quote briefly from the issue and its comments, so these aren't reopened.>
 
-- "<Limit is 64 bars, not configurable.>" (<the maintainer, issue comment>)
+- "<Limit is 64 bars, not configurable.>" (<maintainer, issue comment>)
 
 ### 3. Changes
 

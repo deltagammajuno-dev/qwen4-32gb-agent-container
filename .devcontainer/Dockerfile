@@ -93,8 +93,9 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium && \
   apt-get clean && rm -rf /var/lib/apt/lists/* /root/.npm
 # A stable path to that Chromium, whatever its build number or CPU type.
 # Projects run their e2e suites on it, whatever Playwright version they use:
-# a project's config reads PW_CHROMIUM; others can pass it as executablePath.
-# /opt/pw-browsers/chromium is the same link, at the path a project's docs use.
+# A project's Playwright config can read PW_CHROMIUM or pass it as
+# executablePath. /opt/pw-browsers/chromium is the same link, at a path some
+# setups expect.
 ENV PW_CHROMIUM=/usr/local/bin/playwright-chromium
 
 # Set up non-root user

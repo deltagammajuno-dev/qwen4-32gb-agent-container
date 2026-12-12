@@ -23,8 +23,8 @@ the project and tell the maintainer.
 
 ## Onboarding a repo (once)
 
-Do this on a branch, for example `handoff/onboard`, and open a PR. The maintainer
-merges.
+Do this on a branch, for example `handoff/onboard`, and open a PR. The
+maintainer merges.
 
 1. **Write `AGENTS.md`** at the repo root, from the template
    (`templates/handoff/AGENTS.md` in code-container; copy it in if it isn't
@@ -77,8 +77,8 @@ that area's work yourself.
 Record in `tests.md`: what you reordered, how many tests failed, which, and
 whether the area is cleared for handoffs.
 
-Example: in a project before #159, rotating every module's tabs broke 38
-tests; after #159, only each module's one owning test.
+Example: in one project, rotating every module's tabs broke 38 tests before
+its scoping cleanup; after it, only each module's one owning test.
 
 ## When to hand off
 
@@ -126,7 +126,7 @@ Use the template (`templates/handoff/task-card.md`). A card holds:
 Check the card fits: the card, `AGENTS.md` and the files it names should
 take well under half of a 64K context. If not, split it.
 
-Then tell the maintainer the card is up. The maintainer runs `handoff <issue>` in the
+Then tell the maintainer the card is up. They run `handoff <issue>` in the
 container.
 
 ## Review

@@ -1,6 +1,6 @@
 # code-container
 
-A VS Code dev container for the maintainer's coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models running on the Mac's GPU, behind a default-deny firewall with an editable allowlist.
+A VS Code dev container for coding agents: a frontier planner (Claude Code or Codex CLI, on subscriptions) and opencode on local Qwen models running on the Mac's GPU, behind a default-deny firewall with an editable allowlist.
 
 - **Planner:** Claude Code (Claude Pro plan) or Codex CLI (ChatGPT Plus plan). No API keys anywhere.
 - **Executor:** opencode on a local model:
@@ -41,7 +41,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
    sudo sysctl iogpu.wired_limit_mb=28672
    ```
 
-   That resets when the Mac restarts. To make it permanent, install the small startup file from this repo. In a Terminal on the Mac, in your clone of this repo (step 12 clones it; you can also clone it now with `gh repo clone code-container`):
+   That resets when the Mac restarts. To make it permanent, install the small startup file from this repo. In a Terminal on the Mac, in your clone of this repo (step 12 clones it; you can also clone it now with `gh repo clone <owner>/code-container`):
 
    ```sh
    sudo cp host/local.iogpu.wired-limit.plist /Library/LaunchDaemons/
@@ -168,7 +168,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
     1. On the Mac:
 
        ```sh
-       gh repo clone code-container
+       gh repo clone <owner>/code-container
        code code-container
        ```
 
@@ -235,7 +235,7 @@ Short answers run at about 60 tokens per second. Long prompts push about 1 GB of
 - Watch swap traffic with `vm_stat 5` in a Mac Terminal. If the swapins and swapouts columns climb steadily, memory is thrashing: close apps, or switch to `model fast`.
 - Run browser (e2e) suites with **3 workers** (`--workers=3`) on the image's Chromium, whose path is in `$PW_CHROMIUM`. More workers run out of memory in the container.
 
-Browser (e2e) tests in the container, measured on 2026-12-12 with Docker at 3 GB: a project's 314-test Playwright suite on Chromium with 3 workers.
+Browser (e2e) tests in the container, measured on 2026-12-12 with Docker at 3 GB: a web app's 314-test Playwright suite on Chromium with 3 workers.
 
 | Run | Time | Container peak | Mac minimum free | Swap written / read back |
 | --- | --- | --- | --- | --- |

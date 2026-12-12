@@ -7,7 +7,7 @@
 #   - force pushes (any update that isn't a fast-forward)
 #   - any push to a remote named "upstream"
 #
-# the maintainer merges PRs on GitHub; agents only push their own branches.
+# The maintainer merges PRs on GitHub; agents only push their own branches.
 # A repo's own .git/hooks/pre-push still runs after these checks pass. A repo
 # that sets its own core.hooksPath (husky does) bypasses this guard: `clone`
 # and `verify` warn about that.
