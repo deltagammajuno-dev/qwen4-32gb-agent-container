@@ -207,6 +207,81 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 | Let agents reach a new site | `allow docs.example.com` |
 | Check everything works | `verify` |
 
+Every command and its options: see "Commands" below.
+
+## Commands
+
+Run these in the container's terminal, except the last table's Mac commands. Each prints its usage when run without valid arguments; `verify -h` and `test-quiet -h` print full help.
+
+### `clone`: get a project
+
+| Command | What it does |
+| --- | --- |
+| `clone owner/repo` | Clones into `/workspace/repo`. Then warns if the repo has no `.handoff/` (and offers to copy in `PLANNER.md`), or if it sets its own `core.hooksPath`, which would bypass the pre-push guard |
+| `clone --fork owner/repo` | Bot-account stage (step 13): forks to the signed-in account, clones the fork as `origin`, and adds the original as `upstream` |
+
+### `handoff`: run a task card on the local model
+
+Run inside the project's clone. It finds the newest comment on the issue that starts with `## Task card`, and checks out the branch on its `**Branch:**` line. That fails if you have uncommitted changes.
+
+| Command | What it does |
+| --- | --- |
+| `handoff 153` | Starts opencode's interactive screen with the card as the first message |
+| `handoff --run 153` | Runs the card without the interactive screen (`opencode run`), printing as it goes |
+| `handoff --print 153` | Shows the card and its branch, and changes nothing |
+
+### `model`: choose the local model
+
+| Command | What it does |
+| --- | --- |
+| `model` | Shows the current model and whether its server answers and serves it |
+| `model qwen4` | Qwen4-35B-A3B on oMLX (the default) |
+| `model strong` | `qwen3.8:27b` on Ollama (fallback) |
+| `model fast` | `qwen3-coder:30b` on Ollama (fallback) |
+| `model omlx-key <key>` | Stores oMLX's API key for opencode; kept across rebuilds |
+
+Only one model fits in memory at a time: unload the other server's model first (see "Local models").
+
+### `test-quiet`: tests with short output
+
+Reads the `focused:`, `full:` and `selector:` lines in the repo's `.handoff/tests.md`, prints only the failing tests with their first few error lines, and keeps the full log (its path is printed at the end).
+
+| Command | What it does |
+| --- | --- |
+| `test-quiet` | Focused tests: the selector's specs for this branch's changes if `tests.md` names a selector, otherwise the `focused:` command |
+| `test-quiet full` | The whole suite |
+| `test-quiet focused path/to/file.spec.ts` | The `focused:` command on the files you name |
+
+`TEST_QUIET_LINES` (default 6) sets the error lines shown per failure; `TEST_QUIET_MAX` (default 40) caps the failures listed.
+
+### `verify`: check everything
+
+| Command | What it does |
+| --- | --- |
+| `verify` | Every check: tools, firewall, model servers, a tool-calling test on the current model, git guards, isolation from the Mac, no API keys. Skips the GitHub PR test |
+| `verify --repo owner/repo` | Also pushes a test branch to that repo, opens a draft PR, then closes it and deletes the branch. Or set `VERIFY_REPO` |
+| `verify --quick` | Skips the tool-calling test, which can take minutes while a model loads |
+
+It prints PASS, FAIL, WARN or SKIP per check, and exits with an error if anything failed. To test another model, `model strong` (say), then `verify` again.
+
+### `allow`: let the agents reach a site
+
+| Command | What it does |
+| --- | --- |
+| `allow docs.example.com` | Asks you to type `yes`, adds the domain to this container's allowlist (kept across rebuilds) and reloads the firewall. Accepts a URL too; only the host name is used |
+
+Agents can't run it: it needs a person at a terminal. To allow a domain in every container built from this repo, add it to `.devcontainer/allowlist.txt`.
+
+### Maintenance and Mac-side commands
+
+| Command | Where | What it does |
+| --- | --- | --- |
+| `sudo init-firewall.sh` | Container | Rebuilds the firewall and looks up every allowed domain's addresses again: run it if an allowed site stops loading |
+| `host/get-qwen4 [models folder]` | Mac | Downloads the pinned Qwen4 build (default `~/.omlx/models`), checks its Python code against the reviewed checksums, prints the oMLX settings |
+| `~/.omlx/bin/omlx restart` | Mac | Restarts the oMLX server: after downloading a model, or changing the memory guard |
+| `ollama stop <model>` | Mac | Unloads an Ollama model now, before switching to Qwen4 |
+| `vm_stat 5` | Mac | Swap traffic every 5 seconds: steadily climbing swapins and swapouts mean memory is thrashing |
+
 ## Local models
 
 | `model` name | Model | Server | In memory |
@@ -324,7 +399,7 @@ PRs then come from the bot's forks, and you merge as yourself.
 | `.devcontainer/claude-settings.json` | Claude Code's managed settings: deny rules, subscription login only |
 | `.devcontainer/codex-config.toml` | Codex's config: ChatGPT login only |
 | `.devcontainer/git-hooks/pre-push` | Refuses pushes to `main`/`master`, force pushes and pushes to `upstream` |
-| `bin/` | `allow`, `clone`, `handoff`, `model`, `test-quiet`, `verify` (run inside the container) |
+| `bin/` | `allow`, `clone`, `handoff`, `model`, `test-quiet`, `verify` (run inside the container; see "Commands") |
 | `host/` | Mac-side files: the GPU memory limit startup file and `get-qwen4` |
 | `templates/handoff/` | The handoff kit |
 
