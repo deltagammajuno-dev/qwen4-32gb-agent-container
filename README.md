@@ -203,7 +203,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 | Start a project | `clone owner/repo`, then `cd /workspace/repo` |
 | Onboard a repo for handoffs | Ask the planner to follow `.handoff/PLANNER.md` |
 | Planning, tricky code, reviews | `claude` (or `codex`) |
-| Run a task card on the local model | `handoff 153` |
+| Run a task card on the local model | `handoff 153` (`handoff --plan 153` has Claude write the card first) |
 | See or switch the local model | `model` / `model qwen4` / `model strong` / `model fast` |
 | Tests with short output | `test-quiet` (`test-quiet full` for everything) |
 | Let agents reach a new site | `allow docs.example.com` |
@@ -224,13 +224,20 @@ Run these in the container's terminal, except the last table's Mac commands. Eac
 
 ### `handoff`: run a task card on the local model
 
-Run inside the project's clone. It finds the newest comment on the issue that starts with `## Task card`, and checks out the branch on its `**Branch:**` line. That fails if you have uncommitted changes.
+Run inside the project's clone. It finds the newest comment on the issue that starts with `## Task card`, and checks out the branch on its `**Branch:**` line. That fails if you have uncommitted changes. When the run ends it posts the run's stats on the PR, then Claude Code reviews the PR (see "The handoff kit").
 
 | Command | What it does |
 | --- | --- |
 | `handoff 153` | Starts opencode's interactive screen with the card as the first message |
+| `handoff --plan 153` | First, Claude Code writes the card from the issue's grooming and posts it; you see it and answer y to run it. Add `--yes` to run it without asking |
 | `handoff --run 153` | Runs the card without the interactive screen (`opencode run`), printing as it goes |
-| `handoff --print 153` | Shows the card and its branch, and changes nothing |
+| `handoff --mini 153` | Runs it in opencode's minimal screen |
+| `handoff --print 153` | Shows the card and its branch, and changes nothing (with `--plan`: writes the card, shows it, runs nothing) |
+| `handoff --review 153` | Only the review of the card's open PR, for example after you've changed the branch |
+| `handoff --no-review 153` | Runs the card, posts the stats, skips the review |
+| `handoff --check` | Shows the stats report for this repo's latest session, posting nothing |
+
+Exit status: 0 done (review clean), 1 an error, 2 the run didn't use only the local model (no review), 4 the review flagged code.
 
 ### `model`: choose the local model
 
@@ -251,7 +258,7 @@ Reads the `focused:`, `full:` and `selector:` lines in the repo's `.handoff/test
 | Command | What it does |
 | --- | --- |
 | `test-quiet` | Focused tests: the selector's specs for this branch's changes if `tests.md` names a selector, otherwise the `focused:` command |
-| `test-quiet full` | The whole suite (the planner runs it at review; a task card never does) |
+| `test-quiet full` | The whole suite (for you or CI; a task card and the review never run it) |
 | `test-quiet focused path/to/file.spec.ts` | The `focused:` command on the files you name |
 
 `TEST_QUIET_LINES` (default 6) sets the error lines shown per failure; `TEST_QUIET_MAX` (default 40) caps the failures listed.
@@ -342,10 +349,12 @@ The flow:
 
 1. `clone owner/repo`. If the repo has no `.handoff/`, say yes to copying in `PLANNER.md`.
 2. Start `claude` (or `codex`) in the repo and ask it to onboard the repo by following `.handoff/PLANNER.md`. It opens a PR; you merge it.
-3. For an issue, ask the planner to write a task card. It posts it on the issue.
-4. `handoff <issue>` checks out the card's branch and starts opencode with the card. `handoff --print <issue>` shows the card without changing anything; `handoff --run <issue>` runs without the interactive screen; `handoff --mini <issue>` uses opencode's minimal screen.
-5. When the run ends, `handoff` posts a **"Local-model run stats"** comment on the PR (or on the issue, if there's no PR): which model actually ran, turns, tool calls, tokens and timings. It warns loudly if any of it ran on a model that isn't local. `handoff --check` shows the same report for the repo's latest session.
-6. The local model opens a PR. Ask the planner to review it, starting from the stats comment. You merge.
+3. Groom the issue with the planner until its comments settle every design choice.
+4. `handoff --plan <issue>`: Claude Code writes the task card from the grooming and posts it on the issue (or says what's still open and posts nothing). You read it and answer y. Or have the planner write the card in a session, then run `handoff <issue>`.
+5. The local model works through the card on the card's branch, runs the card's tests, and opens a PR.
+6. `handoff` posts a **"Local-model run stats"** comment on the PR (or on the issue, if there's no PR): which model actually ran, turns, tool calls, tokens, timings, and a **Test runs** table of every test command with its result. It warns loudly if any of it ran on a model that isn't local. `handoff --check` shows the same report for the repo's latest session.
+7. Claude Code reviews the PR, headless. It runs no tests: it reads the executor's test runs and the diff, and flags code it suspects will fail. If it flags anything, its review comment lists the findings and it stops there; you decide. If not, it finishes the PR (docs, version, description) and says so. Either way the review is posted on the PR.
+8. You merge.
 
 `handoff` only ever runs a local model. It refuses any other, and opencode itself is locked to the local providers: the free cloud models are switched off, and `opencode.ai` is blocked by the firewall.
 

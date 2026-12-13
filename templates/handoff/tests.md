@@ -33,8 +33,8 @@ selector: <node scripts/e2e-specs.mjs>
 
 - `test-quiet` runs the selector's specs (or the focused command if there is
   no selector) and prints only the failures.
-- `test-quiet full` runs everything. The planner runs it at review; a
-  card's executor doesn't.
+- `test-quiet full` runs everything. Neither a card's executor nor the
+  planner's review runs it; it runs in CI or when the maintainer asks.
 - `test-quiet focused <file>` runs one file.
 
 The full log is kept; `test-quiet` prints its path.

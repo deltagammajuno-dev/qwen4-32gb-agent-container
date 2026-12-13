@@ -68,5 +68,6 @@ them; your task card has what you need.
 - Run one test or check command at a time, in the foreground, and wait for
   it to finish. Never run tests in the background or start another command
   while they run: two at once slow each other until tests time out.
-- Run only the tests your card names. Never run the full suite; the planner
-  does that at review.
+- Run only the tests your card names, and never the full suite. Your test
+  runs are the evidence the review reads: run each card command in full and
+  let it finish.

@@ -135,7 +135,8 @@ card names, so name the smallest set that covers the change:
   missing from it is a map bug) or name the specs yourself with
   `test-quiet focused <spec>`.
 - A pure-logic change covered by unit tests can say "no e2e".
-- Never the full suite: the executor doesn't run it; you do, at review.
+- Never the full suite: the executor doesn't run it, and the review runs
+  no tests. It runs in CI or when the maintainer asks.
 - A card that adds a source file lists the repo's spec map (if it has one)
   among its files, with the area the new file goes in.
 - Commands run one at a time, in the foreground. Don't ask for anything that
@@ -144,30 +145,59 @@ card names, so name the smallest set that covers the change:
 Then tell the maintainer the card is up. They run `handoff <issue>` in the
 container.
 
+**`handoff --plan <issue>`** runs this section headless (`claude -p`) from
+the issue's grooming: read the issue and every comment, the files involved
+and the repo's spec map, then post the card. Write it only from decisions
+already made in the issue. If the grooming leaves a design choice open, or
+the work is too big for one card, post nothing and say what's missing. Don't
+change code and run no tests. End the reply with one line, exactly
+`CARD: posted` or `CARD: not ready`.
+
 ## Review
 
-When the executor's PR is up:
+`handoff` starts this review itself when the executor's run ends with a PR:
+it runs Claude Code headless (`claude -p`) in the repo and posts what you
+write as a comment on the PR. `handoff --review <issue>` runs it again.
+
+**Run no tests and no checks.** The executor already ran the card's tests;
+the "Test runs" table in the stats comment lists each command, how long it
+took and what it reported. That is the evidence. The full suite runs outside
+the handoff (CI, or when the maintainer asks). Your job is a code review: find
+code you suspect will fail.
 
 0. **Check which model ran.** `handoff` posts a "Local-model run stats"
    comment on the PR (or on the issue, if the executor opened no PR). Its
    Model row must name a local provider (`omlx` or `ollama-mac`). If it
    shows a warning, or any other provider, the run didn't use the local
    model: the card and code went to that provider, and the run says
-   nothing about the local model. Label it that way in the PR and in any
-   evaluation, and don't count it. If the comment is missing, run
-   `handoff --check` in the repo, which reads the same session record.
-   Use the other stats (turns, tool calls, failed calls, tokens, time) when
-   judging how well the card suited the local model.
-1. Read the test-expectation changes first, then the code. Any test edit the
-   card didn't predict needs a reason.
-2. Run the full suite once (`test-quiet full`). Compare failures with the
-   baseline in `tests.md`. The stats comment shows how long the executor's
-   test runs took: if the tests it ran were the wrong ones or too many, fix the
-   spec map or the next card, not the executor.
-3. Fix small problems yourself; for anything bigger, write a follow-up card.
-4. Write any docs the change needs, set the version if the repo versions
-   releases, and finish the PR description.
-5. The maintainer merges. Never merge, push to the default branch, or force-push.
+   nothing about the local model. Say so, and flag it.
+1. **Check the test runs.** Every command in the card's "Commands" ran, and
+   the last run of each passed. A command that never ran, a last run that
+   failed or reported no result, or tests that ran only in the background,
+   is a finding.
+2. **Read the test changes first, then the code** (`gh pr diff`). Any test
+   edit the card didn't predict needs a reason.
+3. **Flag code you suspect will fail**, each with the file and line, why, and
+   which test or situation would show it:
+   - behaviour the card's tests don't exercise but the change affects: other
+     callers, edge cases, the specs the repo's spec map gives for the changed
+     files that the card didn't run;
+   - logic errors, off-by-ones, unhandled cases the card named;
+   - files changed that the card didn't list, and broken hard rules in
+     `AGENTS.md` or the project's docs.
+   Don't fix code and don't push code changes: flag them.
+4. **If you flagged anything,** stop there. Your reply is the review comment,
+   starting `## Planner review` and listing the findings. The maintainer
+   decides: a fix, a follow-up card, or merging anyway.
+5. **If you found nothing, finish the PR:** write any docs the change needs,
+   set the version if the repo versions releases, and finish the PR
+   description (`gh pr edit`). Commit docs to the PR's branch and push it.
+   Your reply is the review comment: `## Planner review`, then what you
+   checked and what you changed.
+6. End the reply with one line, exactly `REVIEW: clean` or
+   `REVIEW: flagged`. `handoff` reads it.
+7. The maintainer merges. Never merge, push to the default branch, or
+   force-push.
 
 ## Keep the kit current
 

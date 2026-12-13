@@ -1,23 +1,36 @@
 #!/bin/bash
-# handoff <issue>: run the issue's latest task card on the local model.
+# handoff <issue>: run the issue's latest task card on the local model, then
+# have the planner review the PR.
 #
 # Fetches the newest comment on <issue> that starts with "## Task card",
 # checks out the branch the card names, and starts opencode with the card as
 # its first message. Run it inside the project's clone.
 #
 # Options:
-#   --print     show the card and branch, change nothing
-#   --run       run non-interactively (`opencode run --model ...`)
-#   --mini      opencode's minimal interactive screen, which takes --model
-#   --check     report on this repo's latest opencode session (no posting)
+#   --plan       first have Claude Code write the card from the issue's
+#                grooming (headless; .handoff/PLANNER.md, "Writing a task
+#                card"), show it, and ask before running it
+#   --yes        with --plan, run the card without asking
+#   --print      show the card and branch, change nothing
+#   --run        run non-interactively (`opencode run --model ...`)
+#   --mini       opencode's minimal interactive screen, which takes --model
+#   --review     only the planner's review of the card's PR (no local run)
+#   --no-review  skip the review after the run
+#   --check      report on this repo's latest opencode session (no posting)
 #
 # It only ever runs on a local model (providers omlx or ollama-mac): it
 # refuses any other, and uses a private opencode server (--standalone, not
 # the shared background service). Afterwards `handoff-stats` reads the
 # session from opencode's database: which model(s) actually ran, turns,
-# tool calls, tokens and timings. The report is posted as a comment on the
-# branch's PR (or on the issue if there is no PR yet), for the planner's
-# review, and warns loudly if any turn didn't run on a local model.
+# tool calls, tokens, timings and each test run with its result. The report
+# is posted as a comment on the branch's PR (or on the issue if there is no
+# PR yet), and warns loudly if any turn didn't run on a local model.
+#
+# Then, if there is a PR and the run was local, Claude Code reviews it
+# headless (.handoff/PLANNER.md, "Review"): it runs no tests, reads the
+# executor's test runs and the diff, and flags code it suspects will fail.
+# With nothing flagged it finishes the PR (docs, version, description). Its
+# review is posted on the PR. Exit status 4 means the review flagged code.
 set -euo pipefail
 
 LOCAL_PROVIDERS="omlx ollama-mac"
@@ -25,26 +38,40 @@ OC_CONF="$HOME/.config/opencode/opencode.json"
 OC_DB="$HOME/.local/share/opencode/opencode.db"
 
 usage() {
-    echo "Usage: handoff [--print|--run|--mini] <issue-number>" >&2
+    echo "Usage: handoff [--plan [--yes]] [--print|--run|--mini] [--no-review] <issue-number>" >&2
+    echo "       handoff --review <issue-number>" >&2
     echo "       handoff --check" >&2
     exit 1
 }
 
 mode=tui
-case "${1:-}" in
-    --print) mode=print; shift ;;
-    --run) mode=run; shift ;;
-    --mini) mode=mini; shift ;;
-    --check)
-        root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-        exec handoff-stats --dir "$root" ;;
-esac
+plan=0
+yes=0
+review=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --print) mode=print ;;
+        --run) mode=run ;;
+        --mini) mode=mini ;;
+        --review) mode=review ;;
+        --plan) plan=1 ;;
+        --yes) yes=1 ;;
+        --no-review) review=0 ;;
+        --check)
+            root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+            exec handoff-stats --dir "$root" ;;
+        -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*) usage ;;
+        *) break ;;
+    esac
+    shift
+done
 [ $# -eq 1 ] || usage
 issue="${1#\#}"
 [[ "$issue" =~ ^[0-9]+$ ]] || usage
 
 # Refuse anything but a local model before touching the repo.
-if [ "$mode" != print ]; then
+if [ "$mode" != print ] && [ "$mode" != review ]; then
     model="$(jq -r '.model // empty' "$OC_CONF" 2>/dev/null || true)"
     if [ -z "$model" ]; then
         echo "handoff: no model set in $OC_CONF; run: model qwen4" >&2
@@ -64,12 +91,53 @@ cd "$(git rev-parse --show-toplevel)"
 
 # Newest comment whose first line is "## Task card".
 # Leading HTML comments (the template's instructions) are allowed and dropped.
-card="$(gh issue view "$issue" --json comments --jq '
-    [.comments[] | .body | sub("^\\s*(<!--(.|\\n)*?-->\\s*)*"; "")
-     | select(test("^## Task card"))] | last // empty')"
+newest_card() {
+    gh issue view "$issue" --json comments --jq '
+        [.comments[] | .body | sub("^\\s*(<!--(.|\\n)*?-->\\s*)*"; "")
+         | select(test("^## Task card"))] | last // empty'
+}
+
+# Claude Code, headless, on the planner's subscription. Only the tools listed
+# are allowed: in print mode anything else is refused, not asked about. The
+# managed settings still forbid merging, pushing to main and force-pushing.
+planner() {
+    local prompt="$1" tools="$2" out="$3"
+    # The repo's spec selector (its first two words, as in "node
+    # scripts/e2e-specs.mjs"), so the planner can see which specs a change
+    # selects. Nothing else that could run tests is allowed.
+    local sel
+    sel="$(sed -n -E 's/^[[:space:]>*-]*`?selector:[[:space:]]*//p' .handoff/tests.md 2>/dev/null | head -n1 | awk '{print $1" "$2}')"
+    [ -n "${sel// /}" ] && tools="$tools,Bash($sel),Bash($sel *)"
+    if ! command -v claude >/dev/null; then
+        echo "handoff: Claude Code (claude) isn't installed here." >&2
+        return 1
+    fi
+    if [ ! -f .handoff/PLANNER.md ]; then
+        echo "handoff: this repo has no .handoff/PLANNER.md; onboard it first." >&2
+        return 1
+    fi
+    claude -p "$prompt" --permission-mode acceptEdits --allowedTools "$tools" | tee "$out"
+    return "${PIPESTATUS[0]}"
+}
+
+if [ "$plan" -eq 1 ]; then
+    before="$(newest_card)" || { echo "handoff: couldn't read issue #$issue with gh." >&2; exit 1; }
+    plan_file="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue-plan.md"
+    echo "Planning: Claude Code is writing the task card for #$issue..."
+    planner "You are the planner for this repo. Read .handoff/PLANNER.md, then follow its \"Writing a task card\" section, including the part on handoff --plan, for issue #$issue: read the issue and all its comments with gh, the files involved, AGENTS.md and the spec map, and post the card as a comment on issue #$issue with gh issue comment. Don't change any file and run no tests. End your reply with exactly CARD: posted or CARD: not ready." \
+        "Read,Grep,Glob,Bash(gh issue view *),Bash(gh issue comment *),Bash(gh pr list *),Bash(gh pr view *),Bash(git log *),Bash(git show *),Bash(git diff *),Bash(git ls-files *),Bash(git grep *)" \
+        "$plan_file" || { echo "handoff: the planner failed; see above." >&2; exit 1; }
+    echo
+    if ! grep -qx 'CARD: posted' "$plan_file" || [ "$(newest_card)" = "$before" ]; then
+        echo "handoff: no new task card on #$issue; the planner's reply is above (and in $plan_file)." >&2
+        exit 1
+    fi
+fi
+
+card="$(newest_card)" || { echo "handoff: couldn't read issue #$issue with gh." >&2; exit 1; }
 if [ -z "$card" ]; then
     echo "handoff: issue #$issue has no comment starting with '## Task card'." >&2
-    echo "         The planner posts one (see .handoff/PLANNER.md)." >&2
+    echo "         The planner posts one (see .handoff/PLANNER.md), or run: handoff --plan $issue" >&2
     exit 1
 fi
 
@@ -87,11 +155,23 @@ case "$branch" in
     main|master) echo "handoff: the card's branch can't be $branch." >&2; exit 1 ;;
 esac
 
-if [ "$mode" = print ]; then
+if [ "$mode" = print ] || [ "$plan" -eq 1 ]; then
     echo "Branch: $branch"
     echo
     printf '%s\n' "$card"
-    exit 0
+    echo
+fi
+[ "$mode" = print ] && exit 0
+if [ "$plan" -eq 1 ] && [ "$yes" -eq 0 ]; then
+    if [ ! -t 0 ]; then
+        echo "handoff: the card is posted. Run it with: handoff $issue"
+        exit 0
+    fi
+    read -r -p "Run this card on the local model now? [y/N] " answer
+    case "$answer" in
+        y|Y|yes) ;;
+        *) echo "Not run. Edit the card on the issue if needed, then: handoff $issue"; exit 0 ;;
+    esac
 fi
 
 if [ -n "$(git status --porcelain)" ]; then
@@ -108,6 +188,50 @@ elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
 else
     default="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
     git switch -c "$branch" "$default"
+fi
+
+pr_for_branch() {
+    gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true
+}
+
+# The planner's review of the PR (PLANNER.md, "Review"). Returns 0 when
+# clean, 4 when it flagged code, 1 when it couldn't run.
+review_pr() {
+    local pr="$1"
+    local out="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue-review.md"
+    echo
+    echo "Review: Claude Code is reviewing PR #$pr (no tests; it reads the executor's runs)..."
+    planner "You are the planner for this repo, reviewing PR #$pr: the local model's work on issue #$issue, branch $branch, which is checked out. Read .handoff/PLANNER.md and follow its \"Review\" section exactly. Read the task card and the \"Local-model run stats\" comment (its Test runs table) with gh, and the diff with gh pr diff $pr. Run no tests and no checks. Your final reply is posted on the PR as the review comment; end it with exactly REVIEW: clean or REVIEW: flagged." \
+        "Read,Grep,Glob,Edit,Write,Bash(gh issue view *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr edit *),Bash(gh pr checks *),Bash(git *),Bash(npx prettier *)" \
+        "$out" || { echo "handoff: the review failed to run; see above." >&2; return 1; }
+    local verdict
+    verdict="$(grep -E '^REVIEW: (clean|flagged)$' "$out" | tail -n1 | cut -d' ' -f2 || true)"
+    if [ -z "$verdict" ]; then
+        echo "handoff: the review gave no verdict line; not posted. It's in $out" >&2
+        return 1
+    fi
+    gh pr comment "$pr" --body-file "$out" >/dev/null && echo "handoff: review posted on PR #$pr." ||
+        echo "handoff: couldn't post the review; it's in $out" >&2
+    if [ "$verdict" = flagged ]; then
+        echo "handoff: the review flagged code on PR #$pr. Read it before merging." >&2
+        return 4
+    fi
+    echo "handoff: review clean; PR #$pr is finished and ready for you to merge."
+    return 0
+}
+
+if [ "$mode" = review ]; then
+    git pull --ff-only --quiet || {
+        echo "handoff: couldn't fast-forward $branch to origin; sort that out first." >&2
+        exit 1
+    }
+    pr="$(pr_for_branch)"
+    if [ -z "$pr" ]; then
+        echo "handoff: no open PR from $branch to review." >&2
+        exit 1
+    fi
+    review_pr "$pr"
+    exit $?
 fi
 
 # Keep a copy of the card for reference, outside the repo.
@@ -156,6 +280,15 @@ else
 fi
 if [ "$stats_status" -eq 2 ]; then
     echo "handoff: WARNING: this run did not use only the local model (see the stats)." >&2
+    echo "         No review: the run says nothing about the local model." >&2
     exit 2
+fi
+open_pr="$(pr_for_branch)"
+if [ "$review" -eq 1 ] && [ -n "$open_pr" ]; then
+    review_status=0
+    review_pr "$open_pr" || review_status=$?
+    [ "$review_status" -ne 0 ] && exit "$review_status"
+elif [ "$review" -eq 1 ]; then
+    echo "handoff: no open PR from $branch, so no review. The executor may have stopped; see the issue." >&2
 fi
 exit "$status"
