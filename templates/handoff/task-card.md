@@ -6,6 +6,10 @@
   such comment. Keep the "**Branch:**" line in exactly this form; `handoff`
   checks out that branch.
 
+  For a big issue, each card is a sub-issue of it (PLANNER.md, "Big issues"),
+  all naming the same branch. Mark a card the planner will do itself with
+  "**Executor:** planner"; `handoff` stops there.
+
   Be concrete enough that no design choice is left. The card, AGENTS.md and
   the files it names should take well under half of a 64K context; if not,
   split the work into several cards.
@@ -14,8 +18,9 @@
 -->
 ## Task card
 
-**Issue:** #<153>
+**Issue:** #<153> <(card 2 of 3 of #150, for a sub-issue)>
 **Branch:** `local/<153-bar-limit>`
+**Executor:** local
 
 ### 1. Goal
 
@@ -23,7 +28,9 @@
 
 ### 2. Decisions already made
 
-<Quote briefly from the issue and its comments, so these aren't reopened.>
+<Quote briefly from the issue, its comments and the area's decisions file
+(CLAUDE.md routes to it), so these aren't reopened. If a skill covers the
+work: "Load the <name> skill first.">
 
 - "<Limit is 64 bars, not configurable.>" (<maintainer, issue comment>)
 
@@ -65,7 +72,9 @@ Run these in order, one at a time, each in the foreground.
 
 - The tests in section 5 pass with their new expectations.
 - `test-quiet` and `<npm run check>` pass.
-- A PR from the branch above whose description names every test you edited.
+- A PR from the branch above whose description names every test you edited
+  (an earlier card's PR, if one is open: push to it and add this card).
+- <If the card changes what's on screen: a screenshot of it on the PR.>
 
 ### 8. Stop and report if
 

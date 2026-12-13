@@ -1,0 +1,244 @@
+#!/bin/bash
+# kit-check: is this repo's handoff kit and agent context still in shape?
+#
+#   kit-check            the checks below, read-only
+#   kit-check --review   also has Claude Code (headless, read-only) look for
+#                        knowledge in the wrong home since --since
+#   kit-check --since D  with --review: the history to look at (git date,
+#                        default "30 days ago")
+#
+# Run it in a project clone, after onboarding, whenever you like: it is the
+# onboarding checklist (.handoff/PLANNER.md) without the writing. It copies,
+# edits and posts nothing. Exit status 1 if anything FAILed, else 0 (WARNs
+# are things to look at, not errors).
+#
+# Checks:
+#   - the kit files exist: AGENTS.md, .handoff/PLANNER.md, .handoff/tests.md;
+#     PLANNER.md matches this container's template
+#   - no template instructions or <placeholders> are left in them
+#   - sizes: CLAUDE.md about 200 lines at most, AGENTS.md about 150, each
+#     skill's SKILL.md about 150 ("Where knowledge lives" in PLANNER.md)
+#   - CLAUDE.md has its routing table ("## Where things are"), and every
+#     decisions file and skill is routed from it
+#   - every repo path named in backticks in CLAUDE.md, AGENTS.md, tests.md,
+#     the decisions files and the skills still exists
+#   - tests.md: its focused and full lines; its selector runs; its kitcheck
+#     line (the repo's own map check, if it has one) passes; its baseline is
+#     under 30 days old
+#   - each skill: frontmatter with a name matching its folder and a
+#     description
+set -uo pipefail
+
+KIT=/usr/local/share/code-container/handoff
+review=0
+since="30 days ago"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --review) review=1 ;;
+        --since) since="${2:?--since needs a date}"; shift ;;
+        -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Usage: kit-check [--review [--since DATE]]" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+    echo "kit-check: run this inside a project clone." >&2
+    exit 2
+}
+cd "$root"
+
+fails=0
+warns=0
+pass() { printf '  PASS  %s\n' "$1"; }
+warn() { printf '  WARN  %s\n' "$1"; warns=$((warns + 1)); }
+fail() { printf '  FAIL  %s\n' "$1"; fails=$((fails + 1)); }
+section() { printf '\n%s\n' "$1"; }
+
+lines() { wc -l < "$1" | tr -d ' '; }
+size_check() {
+    # size_check FILE BUDGET WHAT
+    local n
+    n=$(lines "$1")
+    if [ "$n" -le "$2" ]; then
+        pass "$1: $n lines (budget $2)"
+    else
+        warn "$1: $n lines, over its budget of $2: $3"
+    fi
+}
+
+echo "kit-check: $root"
+
+section "Kit files"
+for f in AGENTS.md .handoff/PLANNER.md .handoff/tests.md; do
+    if [ -f "$f" ]; then pass "$f exists"; else fail "$f is missing: onboard the repo (.handoff/PLANNER.md, Onboarding)"; fi
+done
+if [ -f .handoff/PLANNER.md ] && [ -f "$KIT/PLANNER.md" ]; then
+    if cmp -s .handoff/PLANNER.md "$KIT/PLANNER.md"; then
+        pass ".handoff/PLANNER.md matches the container's template"
+    else
+        n=$(diff "$KIT/PLANNER.md" .handoff/PLANNER.md | grep -c '^[<>]')
+        warn ".handoff/PLANNER.md differs from the container's template ($n lines). See: diff $KIT/PLANNER.md .handoff/PLANNER.md. Update it in a PR unless the difference is deliberate"
+    fi
+fi
+for f in CLAUDE.md AGENTS.md .handoff/tests.md; do
+    [ -f "$f" ] || continue
+    if grep -q -E 'Replace every <\.\.\.>|template \(code-container handoff kit\)' "$f"; then
+        warn "$f still has the template's instruction comment"
+    fi
+    left=$(grep -n -o -E '`<[a-z][^`>]*>`|\| <[A-Za-z][^|>]*> \|' "$f" | head -n 3 | tr '\n' ' ')
+    [ -n "$left" ] && warn "$f has unfilled placeholders: $left"
+done
+
+section "Sizes (PLANNER.md, \"Where knowledge lives\")"
+if [ -f CLAUDE.md ]; then
+    size_check CLAUDE.md 200 "move decisions, design rules and procedures to their homes"
+else
+    warn "no CLAUDE.md: Claude Code has no repo rules or routing table"
+fi
+[ -f AGENTS.md ] && size_check AGENTS.md 150 "the executor's brief should point to docs, not copy them"
+skills=()
+if [ -d .claude/skills ]; then
+    while IFS= read -r s; do skills+=("$s"); done < <(find .claude/skills -mindepth 2 -maxdepth 2 -name SKILL.md | sort)
+fi
+for s in "${skills[@]+"${skills[@]}"}"; do
+    size_check "$s" 150 "a skill holds steps and links, not rules"
+done
+
+section "Routing"
+decisions=()
+if [ -d docs/decisions ]; then
+    while IFS= read -r d; do decisions+=("$d"); done < <(find docs/decisions -name '*.md' | sort)
+fi
+if [ -f CLAUDE.md ]; then
+    if grep -q -E '^## Where things are' CLAUDE.md; then
+        pass "CLAUDE.md has its routing table (## Where things are)"
+    else
+        warn "CLAUDE.md has no \"## Where things are\" routing table (templates/handoff/CLAUDE.md)"
+    fi
+    for f in "${decisions[@]+"${decisions[@]}"}" "${skills[@]+"${skills[@]}"}"; do
+        name="$f"
+        [[ "$f" == .claude/skills/* ]] && name="$(basename "$(dirname "$f")")"
+        if grep -q -F -- "$name" CLAUDE.md; then
+            pass "$f is routed from CLAUDE.md"
+        else
+            warn "$f isn't named in CLAUDE.md's routing table, so nothing points to it"
+        fi
+    done
+fi
+[ ${#decisions[@]} -eq 0 ] && [ -f CLAUDE.md ] && [ "$(lines CLAUDE.md)" -gt 200 ] &&
+    warn "no docs/decisions/: area decisions are probably still in CLAUDE.md"
+
+section "Paths named in the docs"
+docs=()
+for f in CLAUDE.md AGENTS.md .handoff/tests.md "${decisions[@]+"${decisions[@]}"}" "${skills[@]+"${skills[@]}"}"; do
+    [ -f "$f" ] && docs+=("$f")
+done
+# Docs often write paths from src/ and without the extension:
+# `core/grid` for src/core/grid.ts.
+path_exists() {
+    local base ext
+    for base in "$1" "src/$1"; do
+        [ -e "$base" ] && return 0
+        for ext in ts tsx js mjs md json css rs; do
+            [ -e "$base.$ext" ] && return 0
+        done
+    done
+    return 1
+}
+missing=0
+for f in "${docs[@]+"${docs[@]}"}"; do
+    # Backticked tokens that look like repo paths: a slash or a file
+    # extension, no spaces, no placeholders, wildcards or variables.
+    while IFS= read -r p; do
+        p="${p#\`}"; p="${p%\`}"; p="${p%%:*}"; p="${p%/}"
+        case "$p" in
+            ''|/*|~*|http*|-*|origin/*|upstream/*|*'<'*|*'>'*|*'*'*|*'{'*|*'$'*|*'='*|*'('*|*"'"*|*'"'*|*'…'*|*'...'*|*'|'*) continue ;;
+        esac
+        [[ "$p" == */* || "$p" =~ \.(md|ts|tsx|js|mjs|json|sh|css|yml|yaml|toml|py|rs)$ ]] || continue
+        path_exists "$p" && continue
+        # Only paths in a folder the repo has: `claude/fix-x` is a branch.
+        first="${p%%/*}"
+        if [[ "$p" == */* ]] && [ ! -d "$first" ] && [ ! -d "src/$first" ]; then continue; fi
+        # A bare file name may live anywhere; only flag it if git has none.
+        if [[ "$p" != */* ]] && git ls-files | grep -q -E "(^|/)$(printf '%s' "$p" | sed 's/[.[\*^$]/\\&/g')$"; then
+            continue
+        fi
+        warn "$f names \`$p\`, which doesn't exist"
+        missing=$((missing + 1))
+    done < <(grep -o -E '`[^` ]+`' "$f" | sort -u)
+done
+[ "$missing" -eq 0 ] && pass "every path named in ${#docs[@]} doc(s) exists"
+
+section "Tests (.handoff/tests.md)"
+if [ -f .handoff/tests.md ]; then
+    read_cmd() {
+        sed -n -E "s/^[[:space:]>*-]*\`?$1:[[:space:]]*(.*)\$/\\1/p" .handoff/tests.md \
+            | head -n1 | sed -E 's/`[[:space:]]*$//; s/[[:space:]]+$//'
+    }
+    for k in focused full; do
+        if [ -n "$(read_cmd $k)" ]; then pass "a '$k:' line"; else fail "no '$k:' line (test-quiet needs it)"; fi
+    done
+    sel="$(read_cmd selector)"
+    if [ -n "$sel" ]; then
+        if out="$(bash -c "$sel" 2>&1)"; then
+            pass "the selector runs (on this branch: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-80))"
+        else
+            fail "the selector fails on this branch: $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ')"
+        fi
+    fi
+    kc="$(read_cmd kitcheck)"
+    if [ -n "$kc" ]; then
+        if out="$(bash -c "$kc" 2>&1)"; then
+            pass "the repo's own map check passes ($kc)"
+        else
+            fail "the repo's own map check fails ($kc): $(printf '%s' "$out" | head -n 3 | tr '\n' ' ')"
+        fi
+    fi
+    # The first date in the Baseline section.
+    bdate="$(sed -n '/^## Baseline/,/^## /p' .handoff/tests.md | grep -o -E '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -n1)"
+    if [ -n "$bdate" ]; then
+        age=$(( ( $(date +%s) - $(date -d "$bdate" +%s 2>/dev/null || date +%s) ) / 86400 ))
+        if [ "$age" -le 30 ]; then pass "baseline recorded $bdate ($age days ago)"
+        else warn "baseline recorded $bdate, $age days ago: rerun the full suite and update it"; fi
+    else
+        warn "no date under Baseline in tests.md (when was the full suite last run?)"
+    fi
+fi
+
+if [ ${#skills[@]} -gt 0 ]; then
+    section "Skills"
+    for s in "${skills[@]}"; do
+        dir="$(basename "$(dirname "$s")")"
+        if [ "$(head -n1 "$s")" != "---" ]; then fail "$s: no frontmatter (must start with ---)"; continue; fi
+        fm="$(sed -n '2,/^---$/p' "$s")"
+        name="$(printf '%s\n' "$fm" | sed -n -E 's/^name:[[:space:]]*//p' | head -n1)"
+        desc="$(printf '%s\n' "$fm" | sed -n -E 's/^description:[[:space:]]*//p' | head -n1)"
+        [ "$name" = "$dir" ] && pass "$s: name matches its folder" || fail "$s: name '$name' doesn't match its folder '$dir'"
+        if [ -z "$desc" ] || [[ "$desc" == '<'* ]]; then
+            fail "$s: no description (nothing tells an agent when to load it)"
+        else
+            pass "$s: has a description"
+        fi
+        grep -q -F 'template (code-container handoff kit)' "$s" && warn "$s still has the template's instruction comment"
+    done
+fi
+
+if [ "$review" -eq 1 ]; then
+    section "Review (Claude Code, read-only)"
+    if ! command -v claude >/dev/null; then
+        fail "Claude Code (claude) isn't installed here"
+    else
+        claude -p "You are checking this repo's agent context for drift, read-only. Read .handoff/PLANNER.md, section \"Where knowledge lives\", then CLAUDE.md, AGENTS.md, docs/decisions/, design/ and .claude/skills/. Look at what changed since $since (git log --since=\"$since\" --stat, and the diffs of those docs). Report, as a short list with file and line: knowledge in the wrong home (a decision, design rule or procedure in CLAUDE.md; rules inside a skill), decisions the merged work built that no decisions file records, procedures repeated in task cards or commits that should be a skill, and docs that contradict each other or the code. Change nothing. End with one line: DRIFT: none, or DRIFT: found." \
+            --allowedTools "Read,Grep,Glob,Bash(git log *),Bash(git diff *),Bash(git show *),Bash(gh issue view *),Bash(gh pr view *)" ||
+            fail "the review didn't run"
+    fi
+fi
+
+echo
+if [ "$fails" -gt 0 ]; then
+    echo "kit-check: $fails FAIL, $warns WARN."
+    exit 1
+fi
+echo "kit-check: no FAILs, $warns WARN."
+exit 0

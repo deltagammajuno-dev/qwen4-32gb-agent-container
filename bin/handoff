@@ -30,7 +30,17 @@
 # headless (.handoff/PLANNER.md, "Review"): it runs no tests, reads the
 # executor's test runs and the diff, and flags code it suspects will fail.
 # With nothing flagged it finishes the PR (docs, version, description). Its
-# review is posted on the PR. Exit status 4 means the review flagged code.
+# review is posted on the PR.
+#
+# A big issue (PLANNER.md, "Big issues") has one sub-issue per card, all on
+# one branch. `handoff <parent>` runs them in a row: each card not yet
+# marked done, its stats, and a review of that card's commits only; a clean
+# review posts "## Card done" on the sub-issue, and only the last card's
+# review finishes the PR. It stops at a failed run, a flagged review, or a
+# card marked "**Executor:** planner".
+#
+# Exit status: 0 done; 1 an error; 2 the run didn't use only the local model;
+# 4 the review flagged code; 5 stopped at a card for the planner.
 set -euo pipefail
 
 LOCAL_PROVIDERS="omlx ollama-mac"
@@ -60,7 +70,7 @@ while [ $# -gt 0 ]; do
         --check)
             root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
             exec handoff-stats --dir "$root" ;;
-        -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) usage ;;
         *) break ;;
     esac
@@ -91,10 +101,27 @@ cd "$(git rev-parse --show-toplevel)"
 
 # Newest comment whose first line is "## Task card".
 # Leading HTML comments (the template's instructions) are allowed and dropped.
+# A sub-issue may hold its card as its body.
 newest_card() {
-    gh issue view "$issue" --json comments --jq '
-        [.comments[] | .body | sub("^\\s*(<!--(.|\\n)*?-->\\s*)*"; "")
-         | select(test("^## Task card"))] | last // empty'
+    gh issue view "${1:-$issue}" --json body,comments --jq '
+        [.body, .comments[].body] | map(select(. != null)
+         | sub("^\\s*(<!--(.|\\n)*?-->\\s*)*"; "") | select(test("^## Task card")))
+        | last // empty'
+}
+
+# A card is done once its sub-issue has a comment starting "## Card done".
+card_done() {
+    [ -n "$(gh issue view "$1" --json comments --jq '[.comments[].body | select(test("^\\s*## Card done"))] | first // empty')" ]
+}
+
+# The parent's sub-issues, in GitHub's order.
+sub_issues() {
+    gh api --paginate "repos/{owner}/{repo}/issues/$issue/sub_issues" --jq '.[].number' 2>/dev/null || true
+}
+
+# **Executor:** planner marks a card the planner does itself.
+card_executor() {
+    printf '%s\n' "$1" | sed -n -E 's/^[^A-Za-z]*Executor:?[*_ ]*:?[[:space:]]*`?([A-Za-z-]+)`?.*$/\1/p' | head -n1 | tr 'A-Z' 'a-z'
 }
 
 # Claude Code, headless, on the planner's subscription. Only the tools listed
@@ -120,18 +147,79 @@ planner() {
     return "${PIPESTATUS[0]}"
 }
 
-if [ "$plan" -eq 1 ]; then
+if [ "$plan" -eq 1 ] && [ -n "$(sub_issues)" ]; then
+    echo "#$issue already has sub-issues: no planning; running its cards."
+elif [ "$plan" -eq 1 ]; then
     before="$(newest_card)" || { echo "handoff: couldn't read issue #$issue with gh." >&2; exit 1; }
     plan_file="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue-plan.md"
     echo "Planning: Claude Code is writing the task card for #$issue..."
     planner "You are the planner for this repo. Read .handoff/PLANNER.md, then follow its \"Writing a task card\" section, including the part on handoff --plan, for issue #$issue: read the issue and all its comments with gh, the files involved, AGENTS.md and the spec map, and post the card as a comment on issue #$issue with gh issue comment. Don't change any file and run no tests. End your reply with exactly CARD: posted or CARD: not ready." \
-        "Read,Grep,Glob,Bash(gh issue view *),Bash(gh issue comment *),Bash(gh pr list *),Bash(gh pr view *),Bash(git log *),Bash(git show *),Bash(git diff *),Bash(git ls-files *),Bash(git grep *)" \
+        "Read,Grep,Glob,Bash(gh issue view *),Bash(gh issue comment *),Bash(gh issue create *),Bash(gh api repos/*),Bash(gh pr list *),Bash(gh pr view *),Bash(git log *),Bash(git show *),Bash(git diff *),Bash(git ls-files *),Bash(git grep *)" \
         "$plan_file" || { echo "handoff: the planner failed; see above." >&2; exit 1; }
     echo
-    if ! grep -qx 'CARD: posted' "$plan_file" || [ "$(newest_card)" = "$before" ]; then
+    if ! grep -qx 'CARD: posted' "$plan_file" || { [ "$(newest_card)" = "$before" ] && [ -z "$(sub_issues)" ]; }; then
         echo "handoff: no new task card on #$issue; the planner's reply is above (and in $plan_file)." >&2
         exit 1
     fi
+fi
+
+# A parent issue: run its cards in a row, each through this script.
+subs="$(sub_issues)"
+if [ -n "$subs" ] && [ -z "${HANDOFF_PARENT:-}" ]; then
+    if [ "$mode" = review ]; then
+        echo "handoff: #$issue is a parent issue; review a card with: handoff --review <sub-issue>" >&2
+        exit 1
+    fi
+    child_flags=()
+    case "$mode" in run) child_flags+=(--run) ;; mini) child_flags+=(--mini) ;; esac
+    [ "$review" -eq 0 ] && child_flags+=(--no-review)
+    mapfile -t all < <(printf '%s\n' $subs)
+    pending=()
+    echo "#$issue has ${#all[@]} card(s):"
+    for n in "${all[@]}"; do
+        if card_done "$n"; then
+            echo "  #$n done"
+        else
+            pending+=("$n")
+            sub_card="$(newest_card "$n")"
+            if [ -z "$sub_card" ]; then echo "  #$n no task card yet"
+            else echo "  #$n to do ($(card_executor "$sub_card" || true))"; fi
+        fi
+    done
+    [ "$mode" = print ] && exit 0
+    if [ ${#pending[@]} -eq 0 ]; then
+        echo "handoff: every card of #$issue is done."
+        exit 0
+    fi
+    if [ "$plan" -eq 1 ] && [ "$yes" -eq 0 ]; then
+        if [ ! -t 0 ]; then
+            echo "handoff: the cards are posted. Run them with: handoff $issue"
+            exit 0
+        fi
+        read -r -p "Run these cards on the local model now, in order? [y/N] " answer
+        case "$answer" in y|Y|yes) ;; *) echo "Not run. Then: handoff $issue"; exit 0 ;; esac
+    fi
+    i=0
+    for n in "${pending[@]}"; do
+        i=$((i + 1))
+        last=0
+        [ "$i" -eq ${#pending[@]} ] && last=1
+        echo
+        echo "=== Card #$n ($i of ${#pending[@]} left) ==="
+        rc=0
+        HANDOFF_PARENT="$issue" HANDOFF_LAST="$last" "$0" "${child_flags[@]+"${child_flags[@]}"}" "$n" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            case "$rc" in
+                5) echo "handoff: stopped at #$n, a card for the planner. When it's done (a \"## Card done\" comment on #$n), run: handoff $issue" >&2 ;;
+                4) echo "handoff: stopped: the review flagged card #$n. Fix or decide, then post \"## Card done\" on #$n to go on." >&2 ;;
+                *) echo "handoff: stopped at card #$n (exit $rc)." >&2 ;;
+            esac
+            exit "$rc"
+        fi
+    done
+    echo
+    echo "handoff: every card of #$issue is done; the PR is ready for you to merge."
+    exit 0
 fi
 
 card="$(newest_card)" || { echo "handoff: couldn't read issue #$issue with gh." >&2; exit 1; }
@@ -154,6 +242,12 @@ fi
 case "$branch" in
     main|master) echo "handoff: the card's branch can't be $branch." >&2; exit 1 ;;
 esac
+executor="$(card_executor "$card" || true)"
+if [ "$executor" = planner ] && [ "$mode" != print ]; then
+    echo "handoff: #$issue's card is marked for the planner (**Executor:** planner)." >&2
+    echo "         Do it in a Claude session, then post a comment on #$issue starting '## Card done'." >&2
+    exit 5
+fi
 
 if [ "$mode" = print ] || [ "$plan" -eq 1 ]; then
     echo "Branch: $branch"
@@ -183,12 +277,21 @@ fi
 git fetch --quiet origin
 if git show-ref --verify --quiet "refs/heads/$branch"; then
     git switch "$branch"
+    if git rev-parse --verify --quiet "@{upstream}" >/dev/null; then
+        git pull --ff-only --quiet || {
+            echo "handoff: couldn't fast-forward $branch to origin; sort that out first." >&2
+            exit 1
+        }
+    fi
 elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
     git switch --track "origin/$branch"
 else
     default="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
     git switch -c "$branch" "$default"
 fi
+
+# Where this card starts: its review reads only the commits after this.
+base_sha="$(git rev-parse HEAD)"
 
 pr_for_branch() {
     gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true
@@ -201,7 +304,17 @@ review_pr() {
     local out="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue-review.md"
     echo
     echo "Review: Claude Code is reviewing PR #$pr (no tests; it reads the executor's runs)..."
-    planner "You are the planner for this repo, reviewing PR #$pr: the local model's work on issue #$issue, branch $branch, which is checked out. Read .handoff/PLANNER.md and follow its \"Review\" section exactly. Read the task card and the \"Local-model run stats\" comment (its Test runs table) with gh, and the diff with gh pr diff $pr. Run no tests and no checks. Your final reply is posted on the PR as the review comment; end it with exactly REVIEW: clean or REVIEW: flagged." \
+    local scope="the diff with gh pr diff $pr"
+    local finish="This is the only card, so a clean review finishes the PR."
+    if [ -n "${HANDOFF_PARENT:-}" ]; then
+        scope="only this card's commits: git log and git diff ${base_sha:0:12}..HEAD (earlier cards of #$HANDOFF_PARENT were reviewed already)"
+        if [ "${HANDOFF_LAST:-1}" = 1 ]; then
+            finish="This is the last card of #$HANDOFF_PARENT, so a clean review finishes the PR."
+        else
+            finish="This is not the last card of #$HANDOFF_PARENT: on a clean review change nothing; the last card's review finishes the PR."
+        fi
+    fi
+    planner "You are the planner for this repo, reviewing PR #$pr: the local model's work on issue #$issue, branch $branch, which is checked out. Read .handoff/PLANNER.md and follow its \"Review\" section exactly. Read the task card and the \"Local-model run stats\" comment (its Test runs table) with gh, and $scope. $finish Run no tests and no checks. Your final reply is posted on the PR as the review comment; end it with exactly REVIEW: clean or REVIEW: flagged." \
         "Read,Grep,Glob,Edit,Write,Bash(gh issue view *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr edit *),Bash(gh pr checks *),Bash(git *),Bash(npx prettier *)" \
         "$out" || { echo "handoff: the review failed to run; see above." >&2; return 1; }
     local verdict
@@ -216,7 +329,14 @@ review_pr() {
         echo "handoff: the review flagged code on PR #$pr. Read it before merging." >&2
         return 4
     fi
-    echo "handoff: review clean; PR #$pr is finished and ready for you to merge."
+    if [ -n "${HANDOFF_PARENT:-}" ]; then
+        printf '## Card done\n\nCommits `%s..%s` on PR #%s; review clean.\n\n<sub>Posted by `handoff`.</sub>\n' \
+            "${base_sha:0:7}" "$(git rev-parse --short HEAD)" "$pr" |
+            gh issue comment "$issue" --body-file - >/dev/null || echo "handoff: couldn't mark #$issue done." >&2
+        echo "handoff: review clean; card #$issue done."
+    else
+        echo "handoff: review clean; PR #$pr is finished and ready for you to merge."
+    fi
     return 0
 }
 
@@ -230,6 +350,7 @@ if [ "$mode" = review ]; then
         echo "handoff: no open PR from $branch to review." >&2
         exit 1
     fi
+    base_sha="$(git merge-base HEAD "$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)")"
     review_pr "$pr"
     exit $?
 fi
@@ -238,7 +359,7 @@ fi
 card_file="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue.md"
 printf '%s\n' "$card" > "$card_file"
 
-prompt="You are the executor for issue #$issue. Read AGENTS.md first, then follow this task card exactly. You are on branch $branch. Change only the files the card lists. Run the commands it gives, focused tests first. Follow its stop rules: if an unexpected test fails twice, a change needs a file not on the card, or the same step fails three times, stop and report what happened instead of working around it. When done, commit, push the branch, and open a PR with gh that names every test you edited.
+prompt="You are the executor for issue #$issue. Read AGENTS.md first, then follow this task card exactly. You are on branch $branch. Change only the files the card lists. Run the commands it gives, focused tests first. Follow its stop rules: if an unexpected test fails twice, a change needs a file not on the card, or the same step fails three times, stop and report what happened instead of working around it. When done, commit and push the branch. If a PR is already open from this branch (an earlier card of the same issue), add this card to its description with gh pr edit; otherwise open a PR with gh. Either way the description names every test you edited.
 
 $card"
 

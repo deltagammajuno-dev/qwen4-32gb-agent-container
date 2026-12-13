@@ -203,7 +203,8 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 | Start a project | `clone owner/repo`, then `cd /workspace/repo` |
 | Onboard a repo for handoffs | Ask the planner to follow `.handoff/PLANNER.md` |
 | Planning, tricky code, reviews | `claude` (or `codex`) |
-| Run a task card on the local model | `handoff 153` (`handoff --plan 153` has Claude write the card first) |
+| Run a task card on the local model | `handoff 153` (`handoff --plan 153` has Claude write the card first; on a parent issue, its cards in a row) |
+| Check a repo's kit and docs for drift | `kit-check` |
 | See or switch the local model | `model` / `model qwen4` / `model strong` / `model fast` |
 | Tests with short output | `test-quiet` (`test-quiet full` for everything) |
 | Let agents reach a new site | `allow docs.example.com` |
@@ -237,7 +238,28 @@ Run inside the project's clone. It finds the newest comment on the issue that st
 | `handoff --no-review 153` | Runs the card, posts the stats, skips the review |
 | `handoff --check` | Shows the stats report for this repo's latest session, posting nothing |
 
-Exit status: 0 done (review clean), 1 an error, 2 the run didn't use only the local model (no review), 4 the review flagged code.
+**A big issue** has one sub-issue per card, all on one branch and one PR (`.handoff/PLANNER.md`, "Big issues"). `handoff <parent>` runs its cards in a row: each card without a `## Card done` comment, in GitHub's order, with its stats and a review of that card's commits only. A clean review posts `## Card done` on the sub-issue; only the last card's review finishes the PR. It stops at a failed run, a flagged review, or a card marked `**Executor:** planner` (do that one in a session, post `## Card done` on it, and run `handoff <parent>` again). `handoff --print <parent>` lists the cards and which are done.
+
+Exit status: 0 done (review clean), 1 an error, 2 the run didn't use only the local model (no review), 4 the review flagged code, 5 stopped at a card for the planner.
+
+### `kit-check`: is the handoff kit still in shape?
+
+Run inside a project clone, whenever you like; it changes nothing. It's the onboarding checklist without the writing:
+
+- the kit files exist, and `.handoff/PLANNER.md` matches this container's;
+- no template text is left in them;
+- `CLAUDE.md`, `AGENTS.md` and the skills are within their size budgets;
+- `CLAUDE.md` routes to every decisions file and skill;
+- every path the docs name still exists;
+- the test commands are there, the selector runs, and the repo's own map check passes;
+- the baseline is under 30 days old;
+- each skill has a matching name and a description.
+
+| Command | What it does |
+| --- | --- |
+| `kit-check` | The checks above. Exit 1 if anything FAILs; WARNs are things to look at |
+| `kit-check --review` | Also has Claude Code, read-only, look for knowledge in the wrong home over the last 30 days: decisions left in `CLAUDE.md`, built decisions no decisions file records, procedures that should be skills, docs that contradict each other |
+| `kit-check --review --since 2026-12-01` | The same, over the history since that date |
 
 ### `model`: choose the local model
 
@@ -340,21 +362,26 @@ Each project repo gets a small kit so the planner can prepare work and the local
 
 | File | What it is | Who writes it |
 | --- | --- | --- |
-| `.handoff/PLANNER.md` | The planner's instructions: onboarding, when to hand off, the task card, review | Copied from this repo; `clone` offers to copy it in |
+| `.handoff/PLANNER.md` | The planner's instructions: where knowledge lives, onboarding, when to hand off, big issues, the task card, review | Copied from this repo; `clone` offers to copy it in |
+| `CLAUDE.md` | Rules for every task, about 200 lines, and a "Where things are" table routing to each area's decisions, the design docs and the skills | The planner, at onboarding (from the template); kept current |
+| `docs/decisions/<area>.md` | One area's settled decisions, current rules only | The planner, in the PR that builds each decision |
+| `.claude/skills/<name>/SKILL.md` | A repeatable procedure: steps and links. Claude Code and opencode both load these | The planner, once a procedure has been done twice |
 | `AGENTS.md` | The local model's brief, about 150 lines | The planner, once per repo |
 | `.handoff/tests.md` | Test commands, selector, baseline failures, scoping check | The planner, once per repo |
-| Task card | One issue comment starting `## Task card` | The planner, per handoff |
+| Task card | An issue comment (or a sub-issue's body) starting `## Task card` | The planner, per handoff |
+
+**Where knowledge lives** is the rule behind those files: each kind of knowledge has one home, and `CLAUDE.md` holds only what every task needs. `PLANNER.md` has the full table, and when each file is updated. `kit-check` checks it.
 
 The flow:
 
 1. `clone owner/repo`. If the repo has no `.handoff/`, say yes to copying in `PLANNER.md`.
 2. Start `claude` (or `codex`) in the repo and ask it to onboard the repo by following `.handoff/PLANNER.md`. It opens a PR; you merge it.
-3. Groom the issue with the planner until its comments settle every design choice.
+3. Groom the issue with the planner until its comments settle every design choice. A big issue becomes one sub-issue per card (the planner, or `handoff --plan`, splits it).
 4. `handoff --plan <issue>`: Claude Code writes the task card from the grooming and posts it on the issue (or says what's still open and posts nothing). You read it and answer y. Or have the planner write the card in a session, then run `handoff <issue>`.
 5. The local model works through the card on the card's branch, runs the card's tests, and opens a PR.
 6. `handoff` posts a **"Local-model run stats"** comment on the PR (or on the issue, if there's no PR): which model actually ran, turns, tool calls, tokens, timings, and a **Test runs** table of every test command with its result. It warns loudly if any of it ran on a model that isn't local. `handoff --check` shows the same report for the repo's latest session.
 7. Claude Code reviews the PR, headless. It runs no tests: it reads the executor's test runs and the diff, and flags code it suspects will fail. If it flags anything, its review comment lists the findings and it stops there; you decide. If not, it finishes the PR (docs, version, description) and says so. Either way the review is posted on the PR.
-8. You merge.
+8. You merge. Now and then, run `kit-check` to catch drift in the kit and the docs.
 
 `handoff` only ever runs a local model. It refuses any other, and opencode itself is locked to the local providers: the free cloud models are switched off, and `opencode.ai` is blocked by the firewall.
 

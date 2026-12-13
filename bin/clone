@@ -70,4 +70,7 @@ if [ ! -d .handoff ]; then
     else
         echo "Copy it with: mkdir -p .handoff && cp $KIT/PLANNER.md .handoff/"
     fi
+else
+    echo
+    echo "This repo has a handoff kit. To check it for drift: kit-check"
 fi
