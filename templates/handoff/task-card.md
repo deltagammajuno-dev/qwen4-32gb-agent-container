@@ -53,7 +53,7 @@ expectation. Any other failing test (outside the baseline in
 <!-- The specs the selector picks for the files in section 3 (run it on them
      before posting), or the exact specs: `test-quiet focused <e2e/x.spec.ts>`.
      "No e2e" is fine for a pure-logic change with unit tests. Never the full
-     suite: the planner runs it at review. -->
+     suite. The review runs no tests: these runs are its evidence. -->
 
 Run these in order, one at a time, each in the foreground.
 

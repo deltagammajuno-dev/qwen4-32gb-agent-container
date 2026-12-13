@@ -7,7 +7,8 @@
 // Reads the newest opencode session in DIR (default: the current directory)
 // created at or after --since (milliseconds since 1970; default: any), from
 // ~/.local/share/opencode/opencode.db. Prints which model(s) actually ran,
-// turns, tool calls, tokens, timings and the branch's changes.
+// turns, tool calls, tokens, timings, the branch's changes, and each test or
+// check command the executor ran with its result.
 //
 // Exit status: 0 if every turn ran on a local model, 2 if any didn't,
 // 3 if no session was found. `handoff` runs this after each run and posts
@@ -58,9 +59,9 @@ const messages = db
   .all(session.id)
   .map((m) => ({ type: m.type, ...json(m.data) }));
 const parts = db
-  .prepare("select type, data from session_part where session_id = ? order by message_id, ordinal")
+  .prepare("select type, data, time_created, time_updated from session_part where session_id = ? order by message_id, ordinal")
   .all(session.id)
-  .map((p) => ({ type: p.type, ...json(p.data) }));
+  .map((p) => ({ type: p.type, time_ms: p.time_updated - p.time_created, ...json(p.data) }));
 
 // Which models ran: every assistant turn records its own.
 const assistant = messages.filter((m) => m.type === "assistant");
@@ -152,6 +153,44 @@ lines.push(
 );
 lines.push(`| Changes on the branch | ${changes} |`);
 lines.push(`| Session | \`${session.id}\`, "${(session.title || "").replace(/\|/g, "/")}" |`);
+lines.push("");
+
+// The executor's test and check runs, in order, with what each reported: the
+// evidence the planner's review reads instead of running tests itself.
+// A command runs a test if one of its steps (split at ; && || |) starts with a
+// test runner, after any VAR=value or `export VAR=value` prefixes. Commands
+// that only read a log or mention a runner don't count.
+const RUNNER = /^(export\s+)?(\w+=\S*\s+)*(test-quiet|npx\s+(vitest|playwright|jest)|vitest|playwright\s+test|jest|pytest|cargo\s+test|go\s+test|npm\s+(run\s+)?(test|check|e2e|typecheck|lint)\b|npm\s+test)\b/;
+const runsTests = (cmd) => cmd.split("\n")[0].split(/;|&&|\|\||\|/).some((step) => RUNNER.test(step.trim()));
+const RESULT = /PASS in \d+s|FAIL \(exit \d+\)|Tests? +\d+ (passed|failed)[^\n]*|\d+ (passed|failed)[^\n]*|\bexit=\d+|nothing to run|selector failed[^\n]*|another test-quiet is already running|is not set to a browser/g;
+const testRuns = [];
+for (const t of tools) {
+  const input = (t.state && t.state.input) || {};
+  const cmd = typeof input.command === "string" ? input.command : "";
+  if (!cmd || !runsTests(cmd)) continue;
+  const out = ((t.state && t.state.content) || []).map((c) => c.text || "").join("\n");
+  const found = out.match(RESULT) || [];
+  let result = found.length ? found.slice(-2).join("; ") : "no result line";
+  if (input.background) result = `started in the background; ${result}`;
+  if (t.state && t.state.status === "error") result = `tool error; ${result}`;
+  const secs = t.time_ms != null ? t.time_ms / 1000 : null;
+  testRuns.push({ cmd: cmd.split("\n")[0], secs, result });
+}
+lines.push("### Test runs");
+lines.push("");
+if (testRuns.length) {
+  lines.push("| # | Command | Time | Result |");
+  lines.push("| --- | --- | --- | --- |");
+  testRuns.forEach((r, i) => {
+    const cmd = r.cmd.length > 110 ? `${r.cmd.slice(0, 107)}...` : r.cmd;
+    lines.push(`| ${i + 1} | \`${cmd.replace(/\|/g, "\\|").replace(/`/g, "'")}\` | ${r.secs != null ? fmtDuration(r.secs) : "?"} | ${r.result.replace(/\|/g, "/").replace(/\s+/g, " ")} |`);
+  });
+  const testSecs = testRuns.reduce((a, r) => a + (r.secs || 0), 0);
+  lines.push("");
+  lines.push(`${testRuns.length} run${testRuns.length === 1 ? "" : "s"}, ${fmtDuration(testSecs)} in all. The last run of each command is the one that counts.`);
+} else {
+  lines.push("The executor ran no test or check command.");
+}
 lines.push("");
 lines.push("<sub>Posted by `handoff` from opencode's session record.</sub>");
 
