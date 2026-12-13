@@ -11,15 +11,41 @@ This file is the same in every repo. It came from the code-container repo's
 
 ## Start here, every session
 
-1. Read the project's full docs: `CLAUDE.md`, `README.md`, the spec (often
-   `SPEC.md` or `docs/`), and anything they point to as required reading.
-   Codex and opencode load only the short `AGENTS.md`, so you can't rely on
-   your tool having loaded the rest.
+1. Read `CLAUDE.md`, then what its "Where things are" table routes to for
+   the area you're working in: the area's decisions file, the design docs,
+   the skill. Codex and opencode load only the short `AGENTS.md`, so you
+   can't rely on your tool having loaded the rest.
 2. Read `AGENTS.md` and `.handoff/tests.md` if they exist.
 3. If either is missing, the repo isn't onboarded yet: do "Onboarding" first.
+4. `kit-check` says whether the kit and the docs have drifted. Fix what it
+   FAILs before handing off; its WARNs are worth a look.
 
 The project's own docs and rules outrank this file. If they conflict, follow
 the project and tell the maintainer.
+
+## Where knowledge lives
+
+Each kind of knowledge has one home, and `CLAUDE.md` holds only what applies
+to every task. Knowledge in the wrong home gets missed: a decision buried in
+a long `CLAUDE.md` is easy to overlook, however carefully you read.
+
+| Knowledge | Home | Update it when |
+| --- | --- | --- |
+| Rules for every task: how the maintainer works, commands, test protocol, architecture rules, git | `CLAUDE.md`, about 200 lines at most | A repo-wide rule changes |
+| Where everything else is | `CLAUDE.md`'s "Where things are" table: per area, the docs to read and the skill to use | An area, decisions file or skill is added or renamed |
+| Settled decisions for one area | `docs/decisions/<area>.md`: current rules only, each with its issue number. Areas follow the spec map's | In the PR that builds a decision made in grooming |
+| Visual and interaction rules | `design/` | A design rule is decided |
+| Repeatable procedures | `.claude/skills/<name>/SKILL.md`: steps and links, never rules. Claude Code and opencode both load these | A procedure has been done twice, or two cards spelled out the same steps |
+| The executor's brief | `AGENTS.md`, about 150 lines | Commands, layout or hard rules change |
+| Which tests a file needs | The spec map, if the repo has one | A source file is added |
+| Grooming and history | Issues and git | Never copied into the docs |
+
+Never into `CLAUDE.md`: a feature's or module's decisions, a design rule, a
+procedure, or history ("X was Y before 0.8"). Each goes to its home, and
+`CLAUDE.md` gains at most a routing row. Past about 200 lines, something in
+it belongs elsewhere. Templates: `templates/handoff/CLAUDE.md` and
+`SKILL.md` in code-container (`/usr/local/share/code-container/handoff/` in
+the container).
 
 ## Onboarding a repo (once)
 
@@ -45,10 +71,18 @@ maintainer merges.
    a flakiness cleanup, and fix it before handing off work in the areas
    those tests cover: a card's executor can't tell a flaky failure from a
    real one, and must stop on either. Until then, keep that work yourself.
-5. **Check the tests are scoped** (next section) and record the result in
+5. **Check the tests are scoped** (below) and record the result in
    `tests.md`.
-6. Open the PR. In the description, say what you found in the scoping check
-   and the flaky tests, and any cleanup you filed.
+6. **Review the agent context** against "Where knowledge lives": measure
+   `CLAUDE.md`; look for decisions, design rules, procedures or history in
+   it, and for a missing routing table. A small repo: restructure it in this
+   PR, from the `CLAUDE.md` template. A large one: file an issue proposing
+   the areas and what moves where, for the maintainer to approve before
+   anything moves; until it lands, read the relevant parts of `CLAUDE.md`
+   when writing cards, and keep work in poorly documented areas yourself.
+7. **Run `kit-check`** and fix what it FAILs.
+8. Open the PR. In the description, say what you found in the scoping check,
+   the flaky tests and the context review, and any cleanup you filed.
 
 **In the code-container,** browser (e2e) tests run on the image's Chromium,
 whose path is in `$PW_CHROMIUM` (pass it as `executablePath` if the repo's
@@ -89,15 +123,48 @@ Hand off when all of these hold:
 - its tests follow existing patterns in the repo;
 - the area passed the scoping check.
 
-Keep with the planner:
+Keep with the planner the decisions that aren't made yet:
 
-- design or UX judgment, and unclear requirements;
-- shared architecture (anything many modules depend on);
+- unclear requirements, and a new design or UX rule (once the maintainer
+  decides it and it's written down, it's settled);
+- a new shared structure (a new data shape or layer many modules will use);
 - docs in the repo's house style;
 - deciding whether a failing test is a regression or an expected change.
 
-Split bigger work into several cards, each ending with its focused tests
-green. Cards run one at a time, in order.
+Hand off settled decisions in any code, shared or not: removing or changing
+something the issue already decided is mechanical, and the card's predicted
+tests guard it. Visual work is settled when the design docs or the issue
+cover it; such a card ends with a screenshot (below). The executor can
+follow written design rules; it can't see what it drew.
+
+Split bigger work into several cards (next section). Each card must leave
+the branch working: the type check and its tests pass after it, so order
+the cards accordingly (remove the users of something before the thing).
+
+## Big issues: one sub-issue per card
+
+So the executor reads only one small card, not the whole issue:
+
+- **The parent issue stays the spec.** It keeps the groomed decisions.
+- **One GitHub sub-issue per card,** in order. Its body (or a comment) is
+  the `## Task card`, so `handoff <sub-issue>` reads only that.
+- **One branch, one PR.** Every card names the same branch. The first card
+  opens the PR; later ones push to it and add themselves to its description.
+  The PR closes the parent and every sub-issue when it merges.
+- **`handoff <parent>`** runs the parent's cards in a row: the first card
+  without a `## Card done` comment, its stats and review, then the next. It
+  stops at a failed run, a flagged review, a card that isn't ready, or a
+  card marked ``**Executor:** planner``.
+- **Planner cards.** Mark a card ``**Executor:** planner`` when it holds a
+  decision that isn't settled yet. Do it in a session, then post a comment
+  on its sub-issue starting `## Card done`, and run `handoff <parent>` again.
+- **Progress.** `handoff` posts `## Card done` on a sub-issue when its card's
+  review is clean, so the parent's sub-issue list shows what's done before
+  the PR merges.
+- **The last card** finishes the PR at its review (docs, version,
+  description). If any card changed a file the spec map runs the whole suite
+  for, the last card's commands end with `test-quiet full`, once, so a
+  regression shows on the PR and not on `main`.
 
 ## Writing a task card
 
@@ -109,8 +176,11 @@ Use the template (`templates/handoff/task-card.md`). A card holds:
    ``**Branch:** `local/153-bar-limit` `` (the `handoff` command reads it).
    Use `local/<issue>-<short-name>`.
 2. **Goal** in one or two sentences.
-3. **Decisions already made** in the issue and its comments, quoted briefly,
-   so the executor doesn't reopen them.
+3. **Decisions already made**, quoted briefly, so the executor doesn't
+   reopen them: from the issue and its comments, and from the decisions
+   files and design docs `CLAUDE.md` routes the card's files to. If a skill
+   covers the work, the card says "load the `<name>` skill first": a local
+   model may not choose it on its own.
 4. **Changes**: each file, the function or line to find, and the exact
    change. Be concrete enough that no design choice is left.
 5. **Out of scope**: what not to touch, especially nearby code that looks
@@ -119,7 +189,9 @@ Use the template (`templates/handoff/task-card.md`). A card holds:
    expectation. Any other failure is a stop.
 7. **Commands**, focused tests first (`test-quiet` runs the focused set).
 8. **Done**: the listed tests green, the repo's check command passing, a PR
-   that names every test it edited.
+   that names every test it edited. A card that changes what's on screen
+   also posts a screenshot of it on the PR (Playwright, the repo's device
+   profile), for the maintainer to judge the look.
 9. **Stop and report** when an unexpected test fails twice, a change needs a
    file not on the card, or the same step fails three times.
 
@@ -135,8 +207,9 @@ card names, so name the smallest set that covers the change:
   missing from it is a map bug) or name the specs yourself with
   `test-quiet focused <spec>`.
 - A pure-logic change covered by unit tests can say "no e2e".
-- Never the full suite: the executor doesn't run it, and the review runs
-  no tests. It runs in CI or when the maintainer asks.
+- Never the full suite, except on the last card of a big issue (above):
+  the review runs no tests, and the suite otherwise runs in CI or when the
+  maintainer asks.
 - A card that adds a source file lists the repo's spec map (if it has one)
   among its files, with the area the new file goes in.
 - Commands run one at a time, in the foreground. Don't ask for anything that
@@ -148,8 +221,13 @@ container.
 **`handoff --plan <issue>`** runs this section headless (`claude -p`) from
 the issue's grooming: read the issue and every comment, the files involved
 and the repo's spec map, then post the card. Write it only from decisions
-already made in the issue. If the grooming leaves a design choice open, or
-the work is too big for one card, post nothing and say what's missing. Don't
+already made in the issue and the docs. If the grooming leaves a design
+choice open, post nothing and say what's missing. If the work is too big for
+one card, create the sub-issues instead, one card each, in order, marking
+planner cards: `gh issue create` with the card as its body, then add it to
+the parent with `gh api -X POST repos/{owner}/{repo}/issues/<parent>/sub_issues
+-F sub_issue_id=<id>` (the id from `gh api repos/{owner}/{repo}/issues/<n>
+--jq .id`, not the number). Then answer `CARD: posted`. Don't
 change code and run no tests. End the reply with one line, exactly
 `CARD: posted` or `CARD: not ready`.
 
@@ -158,6 +236,8 @@ change code and run no tests. End the reply with one line, exactly
 `handoff` starts this review itself when the executor's run ends with a PR:
 it runs Claude Code headless (`claude -p`) in the repo and posts what you
 write as a comment on the PR. `handoff --review <issue>` runs it again.
+For a card of a big issue, review only that card's commits (`handoff` gives
+you the range); earlier cards were reviewed already.
 
 **Run no tests and no checks.** The executor already ran the card's tests;
 the "Test runs" table in the stats comment lists each command, how long it
@@ -184,16 +264,21 @@ code you suspect will fail.
      files that the card didn't run;
    - logic errors, off-by-ones, unhandled cases the card named;
    - files changed that the card didn't list, and broken hard rules in
-     `AGENTS.md` or the project's docs.
+     `AGENTS.md` or the project's docs;
+   - code that contradicts a decision in the area's decisions file or the
+     design docs.
    Don't fix code and don't push code changes: flag them.
 4. **If you flagged anything,** stop there. Your reply is the review comment,
    starting `## Planner review` and listing the findings. The maintainer
    decides: a fix, a follow-up card, or merging anyway.
-5. **If you found nothing, finish the PR:** write any docs the change needs,
+5. **If you found nothing and this is the last card** (or the only one),
+   **finish the PR:** write any docs the change needs, including the area's
+   decisions file for what was built,
    set the version if the repo versions releases, and finish the PR
    description (`gh pr edit`). Commit docs to the PR's branch and push it.
    Your reply is the review comment: `## Planner review`, then what you
-   checked and what you changed.
+   checked and what you changed. Not the last card: change nothing; your
+   reply says what you checked.
 6. End the reply with one line, exactly `REVIEW: clean` or
    `REVIEW: flagged`. `handoff` reads it.
 7. The maintainer merges. Never merge, push to the default branch, or
@@ -203,4 +288,7 @@ code you suspect will fail.
 
 When commands, layout or rules change, update `AGENTS.md` and
 `.handoff/tests.md` in the same PR. When the baseline changes (a fixed or a
-newly accepted failure), update it.
+newly accepted failure), update it. A decision built goes into its area's
+decisions file in the PR that builds it; a procedure done twice becomes a
+skill. `kit-check` catches drift: run it now and then, and before onboarding
+work in an area you haven't touched for a while.

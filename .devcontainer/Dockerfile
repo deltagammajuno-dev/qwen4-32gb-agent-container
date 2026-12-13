@@ -153,6 +153,7 @@ COPY .devcontainer/no-api-keys.sh /etc/profile.d/no-api-keys.sh
 RUN chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/allow \
     /usr/local/bin/model /usr/local/bin/clone /usr/local/bin/handoff \
     /usr/local/bin/test-quiet /usr/local/bin/verify /usr/local/bin/handoff-stats \
+    /usr/local/bin/kit-check \
     /usr/local/share/code-container/post-create.sh /etc/git-hooks/pre-push && \
   chmod 0644 /etc/claude-code/managed-settings.json /etc/opencode/opencode.json && \
   echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \

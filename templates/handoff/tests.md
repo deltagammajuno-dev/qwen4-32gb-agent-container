@@ -9,6 +9,9 @@
     the selector picks (or by arguments to `test-quiet focused`); without
     {specs} they're appended at the end.
   - `full` is the full suite.
+  - `kitcheck` is optional: the repo's own check that its spec map is
+    complete (for example `node scripts/e2e-specs.mjs --check`). `kit-check`
+    runs it.
   - `selector` is optional: a script that prints the spec files for the
     current branch's changes, separated by spaces or newlines. Delete its
     line if the repo has none. If the selector can't place a changed file,
