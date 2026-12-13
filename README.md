@@ -253,12 +253,21 @@ Run inside a project clone, whenever you like; it changes nothing. It's the onbo
 - every path the docs name still exists;
 - the test commands are there, the selector runs, and the repo's own map check passes;
 - the baseline is under 30 days old;
-- each skill has a matching name and a description.
+- each skill has a matching name and a description;
+- **shadow references**, which make knowledge live in two places that drift apart (`PLANNER.md`, "One copy of each fact"):
+  - a doc that defers to another ("where this is silent, X holds", "stays the reference", "still holds");
+  - a `SPEC*.md` still longer than an index once `docs/decisions/` exists, or a kit onboarded before the spec was folded;
+  - a retired doc (in `docs/history/`, or carrying the history banner) still routed or cited;
+  - citations that no live heading holds, if `tests.md` has an `anchors:` line with the repo's citation pattern (for example `anchors: SPEC (§[0-9.]+[a-z]?)`);
+  - a routing row naming two docs that hold rules for one area;
+  - version numbers in the decisions files' headings.
+
+Its tests are in `tests/kit-check.sh`: a small fixture repo per check. Run it in the container after changing `kit-check`.
 
 | Command | What it does |
 | --- | --- |
 | `kit-check` | The checks above. Exit 1 if anything FAILs; WARNs are things to look at |
-| `kit-check --review` | Also has Claude Code, read-only, look for knowledge in the wrong home over the last 30 days: decisions left in `CLAUDE.md`, built decisions no decisions file records, procedures that should be skills, docs that contradict each other |
+| `kit-check --review` | Also has Claude Code, read-only, look for knowledge in the wrong home over the last 30 days: decisions left in `CLAUDE.md`, docs that defer to other docs, sections restated in two places, history docs still read or cited, built decisions no decisions file records, procedures that should be skills, docs that contradict each other |
 | `kit-check --review --since 2026-12-01` | The same, over the history since that date |
 
 ### `model`: choose the local model
@@ -362,25 +371,26 @@ Each project repo gets a small kit so the planner can prepare work and the local
 
 | File | What it is | Who writes it |
 | --- | --- | --- |
-| `.handoff/PLANNER.md` | The planner's instructions: where knowledge lives, onboarding, when to hand off, big issues, the task card, review | Copied from this repo; `clone` offers to copy it in |
-| `CLAUDE.md` | Rules for every task, about 200 lines, and a "Where things are" table routing to each area's decisions, the design docs and the skills | The planner, at onboarding (from the template); kept current |
-| `docs/decisions/<area>.md` | One area's settled decisions, current rules only | The planner, in the PR that builds each decision |
-| `.claude/skills/<name>/SKILL.md` | A repeatable procedure: steps and links. Claude Code and opencode both load these | The planner, once a procedure has been done twice |
+| `.handoff/PLANNER.md` | The planner's instructions: where knowledge lives, onboarding, when to hand off, big issues, the task card, review, keeping the docs true | Copied from this repo; `clone` offers to copy it in |
+| `CLAUDE.md` | Rules for every task, about 200 lines, and a "Where things are" table routing each area to its one area file, the design docs and the skills | Claude Code, at onboarding (from the template); then kept true by every PR |
+| `docs/decisions/<area>.md` | One area's behavior and settled decisions, one heading per module or feature, current rules only | Whoever finishes the PR that changes it: the reviewer for a local-model build, Claude Code for its own. Never the local model |
+| `docs/history/` | Retired docs (old specs, prototype briefs), each with a "History only" banner. Never routed or cited | The PR that retires a doc |
+| `.claude/skills/<name>/SKILL.md` | A repeatable procedure: steps and links. Claude Code and opencode both load these | Claude Code, once a procedure has been done twice |
 | `AGENTS.md` | The local model's brief, about 150 lines | The planner, once per repo |
 | `.handoff/tests.md` | Test commands, selector, baseline failures, scoping check | The planner, once per repo |
 | Task card | An issue comment (or a sub-issue's body) starting `## Task card` | The planner, per handoff |
 
-**Where knowledge lives** is the rule behind those files: each kind of knowledge has one home, and `CLAUDE.md` holds only what every task needs. `PLANNER.md` has the full table, and when each file is updated. `kit-check` checks it.
+**Where knowledge lives** is the rule behind those files: each kind of knowledge has one home, and `CLAUDE.md` holds only what every task needs. A spec handed over from a prototype is a seed: onboarding folds it into the area files first. **Keeping the docs true** says who updates which doc and when: the local model never edits docs and ends each run with a `## Behavior changes` summary, and every PR updates its area file and routing row or says why not. Both are sections of `PLANNER.md`; `kit-check` checks them.
 
 The flow:
 
 1. `clone owner/repo`. If the repo has no `.handoff/`, say yes to copying in `PLANNER.md`.
-2. Start `claude` (or `codex`) in the repo and ask it to onboard the repo by following `.handoff/PLANNER.md`. It opens a PR; you merge it.
+2. Start `claude` (or `codex`) in the repo and ask it to onboard the repo by following `.handoff/PLANNER.md`. If the repo has a handoff spec or older docs, it first folds them into area files in their own PR. Then it opens the onboarding PR. You merge each.
 3. Groom the issue with the planner until its comments settle every design choice. A big issue becomes one sub-issue per card (the planner, or `handoff --plan`, splits it).
 4. `handoff --plan <issue>`: Claude Code writes the task card from the grooming and posts it on the issue (or says what's still open and posts nothing). You read it and answer y. Or have the planner write the card in a session, then run `handoff <issue>`.
 5. The local model works through the card on the card's branch, runs the card's tests, and opens a PR.
 6. `handoff` posts a **"Local-model run stats"** comment on the PR (or on the issue, if there's no PR): which model actually ran, turns, tool calls, tokens, timings, and a **Test runs** table of every test command with its result. It warns loudly if any of it ran on a model that isn't local. `handoff --check` shows the same report for the repo's latest session.
-7. Claude Code reviews the PR, headless. It runs no tests: it reads the executor's test runs and the diff, and flags code it suspects will fail. If it flags anything, its review comment lists the findings and it stops there; you decide. If not, it finishes the PR (docs, version, description) and says so. Either way the review is posted on the PR.
+7. Claude Code reviews the PR, headless. It runs no tests: it reads the executor's test runs and the diff, and flags code it suspects will fail. If it flags anything, its review comment lists the findings and it stops there; you decide. If not, it finishes the PR: it updates the area file and routing row from the local model's `## Behavior changes` summary (or says why not), sets the version, and writes the description. Either way the review is posted on the PR.
 8. You merge. Now and then, run `kit-check` to catch drift in the kit and the docs.
 
 `handoff` only ever runs a local model. It refuses any other, and opencode itself is locked to the local providers: the free cloud models are switched off, and `opencode.ai` is blocked by the firewall.

@@ -6,6 +6,12 @@ local model is the executor. It runs in opencode on a small context (about
 64K tokens) and is good at well-specified, mechanical changes, and poor at
 judgment, long multi-step work and reading large docs.
 
+**When the planner runs:** only to write task cards for a local-model
+handoff, and case by case for a change that spans several areas. A Claude
+Code session that builds something itself reads the issue and the area file
+and plans for itself; a separate planner pass would only duplicate that
+context.
+
 This file is the same in every repo. It came from the code-container repo's
 `templates/handoff/`; update it there, not here.
 
@@ -29,59 +35,97 @@ Each kind of knowledge has one home, and `CLAUDE.md` holds only what applies
 to every task. Knowledge in the wrong home gets missed: a decision buried in
 a long `CLAUDE.md` is easy to overlook, however carefully you read.
 
-| Knowledge | Home | Update it when |
-| --- | --- | --- |
-| Rules for every task: how the maintainer works, commands, test protocol, architecture rules, git | `CLAUDE.md`, about 200 lines at most | A repo-wide rule changes |
-| Where everything else is | `CLAUDE.md`'s "Where things are" table: per area, the docs to read and the skill to use | An area, decisions file or skill is added or renamed |
-| Settled decisions for one area | `docs/decisions/<area>.md`: current rules only, each with its issue number. Areas follow the spec map's | In the PR that builds a decision made in grooming |
-| Visual and interaction rules | `design/` | A design rule is decided |
-| Repeatable procedures | `.claude/skills/<name>/SKILL.md`: steps and links, never rules. Claude Code and opencode both load these | A procedure has been done twice, or two cards spelled out the same steps |
-| The executor's brief | `AGENTS.md`, about 150 lines | Commands, layout or hard rules change |
-| Which tests a file needs | The spec map, if the repo has one | A source file is added |
-| Grooming and history | Issues and git | Never copied into the docs |
+| Knowledge | Home |
+| --- | --- |
+| Rules for every task: how the maintainer works, commands, test protocol, architecture rules, git | `CLAUDE.md`, about 200 lines at most |
+| Where everything else is | `CLAUDE.md`'s "Where things are" table: per area, the area file to read and the skill to use |
+| Behavior and settled decisions for one area | `docs/decisions/<area>.md`: one heading per module or feature, its behavior and its decisions together, current rules only, each with its issue number. Areas follow the spec map's. A module that outgrows its heading gets its own file inside the area (`docs/decisions/<area>/<module>.md`) |
+| Visual and interaction rules | `design/` |
+| Repeatable procedures | `.claude/skills/<name>/SKILL.md`: steps and links, never rules. Claude Code and opencode both load these |
+| The executor's brief | `AGENTS.md`, about 150 lines |
+| Which tests a file needs | The spec map, if the repo has one |
+| A handoff spec from a prototype | A seed only: folded into the area files at onboarding. `SPEC.md` then becomes a short index (about 60 lines: the model in one page and a table from each section to its file) or is deleted |
+| Superseded or absorbed docs (old specs, prototype briefs, snapshots of merged projects) | `docs/history/`, each starting with the banner "History only. Not read for development." Never routed, never cited |
+| Grooming and release history | Issues and git. Never copied into the docs |
+
+Who updates each of these, and when: "Keeping the docs true", below.
 
 Never into `CLAUDE.md`: a feature's or module's decisions, a design rule, a
-procedure, or history ("X was Y before 0.8"). Each goes to its home, and
+procedure, history ("X was Y before 0.8"), or a rule that defers to another
+doc. Each goes to its home, and
 `CLAUDE.md` gains at most a routing row. Past about 200 lines, something in
 it belongs elsewhere. Templates: `templates/handoff/CLAUDE.md` and
 `SKILL.md` in code-container (`/usr/local/share/code-container/handoff/` in
 the container).
+
+### One copy of each fact
+
+A spec written to hand a project from a prototype to a build outlives its
+purpose: area files restate its sections, it defers to older docs, code
+cites its section numbers, and the knowledge ends up in two or three places
+that drift apart. An agent can't tell which one holds. So:
+
+- **A handoff spec is a seed, not a standing doc.** Onboarding folds it into
+  the area files first (Onboarding, step 1), and no handoff card runs until
+  that's done.
+- **One copy of each fact.** A fact lives in one area file. Other docs link
+  to it; they don't restate it.
+- **No defer clauses.** No doc says "where this is silent, X holds", "X stays
+  the reference" or "read X before editing". If X still holds, fold it in;
+  if not, retire it.
+- **Retired docs** move to `docs/history/` with the banner, and are never
+  routed or cited.
+- **Stable citations.** Code cites an area file and a stable anchor, or an
+  issue number. Where code already cites section numbers, keep the numbers
+  in the headings as anchors (`## §5.38 The Seq`), so moving a section
+  breaks nothing.
+- **No versions in headings.** "The Arp (0.91.0)" puts release history in a
+  heading; it belongs in git and the issues.
+
+`kit-check` warns on each of these ("Shadow references").
 
 ## Onboarding a repo (once)
 
 Do this on a branch, for example `handoff/onboard`, and open a PR. The
 maintainer merges.
 
-1. **Write `AGENTS.md`** at the repo root, from the template
+1. **Fold the seeds first, in their own PR.** If the repo has a handoff
+   spec, a prototype brief or docs from merged projects, fold them into the
+   area files ("One copy of each fact"): each section to its area file, the
+   spec reduced to an index or deleted, absorbed docs moved to
+   `docs/history/`. The PR lists every section and where it landed, and every
+   doc it retired. The steps below wait for it, and no handoff card runs
+   until it has merged.
+2. **Write `AGENTS.md`** at the repo root, from the template
    (`templates/handoff/AGENTS.md` in code-container; copy it in if it isn't
    here). It is the executor's whole brief, so keep it to about 150 lines:
    the project in three lines, commands, layout, test helpers with one short
    example, and the hard rules. Point to the full docs; don't repeat them.
-2. **Write `.handoff/tests.md`** from its template: the focused and full test
+3. **Write `.handoff/tests.md`** from its template: the focused and full test
    commands, the repo's focused-test selector if it has one (a script that
    picks the specs for a branch's changes), how to regenerate fixtures, and
    the baseline below. Keep the `focused:`, `full:` and `selector:` lines in
    the exact form the template shows: the `test-quiet` command reads them.
-3. **Record the baseline.** Run the full suite **twice** on the default
+4. **Record the baseline.** Run the full suite **twice** on the default
    branch. List every test that fails in both runs, with its first error
    line, under "Baseline" in `tests.md`. A card's executor treats these as
    known.
-4. **Find flaky tests.** A test that passes in one run and fails in the
+5. **Find flaky tests.** A test that passes in one run and fails in the
    other is flaky. List them under "Flaky" in `tests.md`, file an issue for
    a flakiness cleanup, and fix it before handing off work in the areas
    those tests cover: a card's executor can't tell a flaky failure from a
    real one, and must stop on either. Until then, keep that work yourself.
-5. **Check the tests are scoped** (below) and record the result in
+6. **Check the tests are scoped** (below) and record the result in
    `tests.md`.
-6. **Review the agent context** against "Where knowledge lives": measure
+7. **Review the agent context** against "Where knowledge lives": measure
    `CLAUDE.md`; look for decisions, design rules, procedures or history in
    it, and for a missing routing table. A small repo: restructure it in this
    PR, from the `CLAUDE.md` template. A large one: file an issue proposing
    the areas and what moves where, for the maintainer to approve before
    anything moves; until it lands, read the relevant parts of `CLAUDE.md`
    when writing cards, and keep work in poorly documented areas yourself.
-7. **Run `kit-check`** and fix what it FAILs.
-8. Open the PR. In the description, say what you found in the scoping check,
+8. **Run `kit-check`** and fix what it FAILs.
+9. Open the PR. In the description, say what you found in the scoping check,
    the flaky tests and the context review, and any cleanup you filed.
 
 **In the code-container,** browser (e2e) tests run on the image's Chromium,
@@ -128,7 +172,7 @@ Keep with the planner the decisions that aren't made yet:
 - unclear requirements, and a new design or UX rule (once the maintainer
   decides it and it's written down, it's settled);
 - a new shared structure (a new data shape or layer many modules will use);
-- docs in the repo's house style;
+- the docs: the local model never edits them ("Keeping the docs true");
 - deciding whether a failing test is a regression or an expected change.
 
 Hand off settled decisions in any code, shared or not: removing or changing
@@ -184,12 +228,15 @@ Use the template (`templates/handoff/task-card.md`). A card holds:
 4. **Changes**: each file, the function or line to find, and the exact
    change. Be concrete enough that no design choice is left.
 5. **Out of scope**: what not to touch, especially nearby code that looks
-   wrong.
+   wrong, and always the docs: the executor never edits them
+   ("Keeping the docs true").
 6. **Expected test changes**: each test that should now fail, and its new
    expectation. Any other failure is a stop.
 7. **Commands**, focused tests first (`test-quiet` runs the focused set).
 8. **Done**: the listed tests green, the repo's check command passing, a PR
-   that names every test it edited. A card that changes what's on screen
+   that names every test it edited, and ends with a `## Behavior changes`
+   section: what now behaves differently, in a few lines, or "None". A card
+   that changes what's on screen
    also posts a screenshot of it on the PR (Playwright, the repo's device
    profile), for the maintainer to judge the look.
 9. **Stop and report** when an unexpected test fails twice, a change needs a
@@ -272,23 +319,55 @@ code you suspect will fail.
    starting `## Planner review` and listing the findings. The maintainer
    decides: a fix, a follow-up card, or merging anyway.
 5. **If you found nothing and this is the last card** (or the only one),
-   **finish the PR:** write any docs the change needs, including the area's
-   decisions file for what was built,
-   set the version if the repo versions releases, and finish the PR
+   **finish the PR:** keep the docs true ("Keeping the docs true"): update
+   the area file and its routing row from the executor's `## Behavior
+   changes` sections and your review, or say in the PR why none changed.
+   Set the version if the repo versions releases, and finish the PR
    description (`gh pr edit`). Commit docs to the PR's branch and push it.
    Your reply is the review comment: `## Planner review`, then what you
    checked and what you changed. Not the last card: change nothing; your
    reply says what you checked.
-6. End the reply with one line, exactly `REVIEW: clean` or
+6. **The docs step**, in any review of a PR that will merge (the last card
+   here, or a Claude Code build's PR): the PR updated its area file and
+   routing row, or its description says why not. A PR that changes behavior
+   with neither is a finding, whoever built it.
+7. End the reply with one line, exactly `REVIEW: clean` or
    `REVIEW: flagged`. `handoff` reads it.
-7. The maintainer merges. Never merge, push to the default branch, or
+8. The maintainer merges. Never merge, push to the default branch, or
    force-push.
 
-## Keep the kit current
+## Keeping the docs true
 
-When commands, layout or rules change, update `AGENTS.md` and
-`.handoff/tests.md` in the same PR. When the baseline changes (a fixed or a
-newly accepted failure), update it. A decision built goes into its area's
-decisions file in the PR that builds it; a procedure done twice becomes a
-skill. `kit-check` catches drift: run it now and then, and before onboarding
-work in an area you haven't touched for a while.
+The one place that says which doc is kept true by whom, and when. Every PR
+that changes behavior, decisions, commands or layout keeps the docs true in
+the same PR, before it merges.
+
+**Who:**
+
+- **The local model never edits docs.** Every task card says so under "Out
+  of scope". Its run ends with a `## Behavior changes` section in the PR
+  description: what now behaves differently, in a few lines, or "None".
+- **The reviewer, for a local-model build,** updates the docs from those
+  sections and the review, in the same PR, before merge ("Review", step 5).
+- **Claude Code, for its own build,** updates them itself, in the same PR.
+- **Either way,** the review checks that the PR updated its area file and
+  routing row, or says why not.
+
+**What and when:**
+
+| Doc | Kept true when |
+| --- | --- |
+| `CLAUDE.md` | A rule for every task changes. Nothing else goes in it ("Where knowledge lives") |
+| The routing table ("Where things are") | An area file, skill or design doc is added, renamed or retired |
+| `docs/decisions/<area>.md` | A PR builds a decision, or changes behavior with no new decision: both update the area file. One heading per module or feature; current rules only |
+| The `SPEC.md` index, if kept | An area file is added, moved or retired: its section table follows |
+| `AGENTS.md` | Commands, layout or hard rules change |
+| `.handoff/tests.md` | Test commands change, or the baseline does (a fixed or a newly accepted failure) |
+| Skills | A procedure has been done twice (a new skill), or a skill's steps change |
+| `docs/history/` | A doc is retired: it moves here with the banner, and the same PR removes its routing row, its reading-list entries and every citation of it |
+
+The spec map is data, not a doc: an executor adds a new file to it when its
+card says so.
+
+`kit-check` catches drift: run it now and then, and before working in an
+area you haven't touched for a while.

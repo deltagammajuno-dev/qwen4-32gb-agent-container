@@ -314,7 +314,7 @@ review_pr() {
             finish="This is not the last card of #$HANDOFF_PARENT: on a clean review change nothing; the last card's review finishes the PR."
         fi
     fi
-    planner "You are the planner for this repo, reviewing PR #$pr: the local model's work on issue #$issue, branch $branch, which is checked out. Read .handoff/PLANNER.md and follow its \"Review\" section exactly. Read the task card and the \"Local-model run stats\" comment (its Test runs table) with gh, and $scope. $finish Run no tests and no checks. Your final reply is posted on the PR as the review comment; end it with exactly REVIEW: clean or REVIEW: flagged." \
+    planner "You are the planner for this repo, reviewing PR #$pr: the local model's work on issue #$issue, branch $branch, which is checked out. Read .handoff/PLANNER.md and follow its \"Review\" section exactly. Read the task card, the \"Local-model run stats\" comment (its Test runs table) and the PR description's \"## Behavior changes\" sections with gh, and $scope. $finish Run no tests and no checks. Your final reply is posted on the PR as the review comment; end it with exactly REVIEW: clean or REVIEW: flagged." \
         "Read,Grep,Glob,Edit,Write,Bash(gh issue view *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr edit *),Bash(gh pr checks *),Bash(git *),Bash(npx prettier *)" \
         "$out" || { echo "handoff: the review failed to run; see above." >&2; return 1; }
     local verdict
@@ -359,7 +359,7 @@ fi
 card_file="${TMPDIR:-/tmp}/handoff-$(basename "$PWD")-$issue.md"
 printf '%s\n' "$card" > "$card_file"
 
-prompt="You are the executor for issue #$issue. Read AGENTS.md first, then follow this task card exactly. You are on branch $branch. Change only the files the card lists. Run the commands it gives, focused tests first. Follow its stop rules: if an unexpected test fails twice, a change needs a file not on the card, or the same step fails three times, stop and report what happened instead of working around it. When done, commit and push the branch. If a PR is already open from this branch (an earlier card of the same issue), add this card to its description with gh pr edit; otherwise open a PR with gh. Either way the description names every test you edited.
+prompt="You are the executor for issue #$issue. Read AGENTS.md first, then follow this task card exactly. You are on branch $branch. Change only the files the card lists. Run the commands it gives, focused tests first. Follow its stop rules: if an unexpected test fails twice, a change needs a file not on the card, or the same step fails three times, stop and report what happened instead of working around it. When done, commit and push the branch. If a PR is already open from this branch (an earlier card of the same issue), add this card to its description with gh pr edit; otherwise open a PR with gh. Either way the description names every test you edited and ends with a \"## Behavior changes\" section: what now behaves differently, in a few lines, or None. Never edit docs (CLAUDE.md, AGENTS.md, README.md, docs/, design/, .handoff/, skills): the reviewer updates them from that section.
 
 $card"
 

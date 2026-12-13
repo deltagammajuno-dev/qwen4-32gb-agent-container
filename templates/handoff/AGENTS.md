@@ -72,6 +72,10 @@ them; your task card has what you need.
   card names it. Your test runs are the evidence the review reads: run each
   card command in full and let it finish.
 - If the card says to load a skill, load it before anything else.
+- Never edit docs (`CLAUDE.md`, `AGENTS.md`, `README.md`, `docs/`, `design/`,
+  `.handoff/`, skills). End the PR description with `## Behavior changes`:
+  what now behaves differently, in a few lines, or "None". The reviewer
+  updates the docs from it.
 - If a PR is already open from your branch (an earlier card of the same
   issue), push to it and add your card to its description; don't open
   another.

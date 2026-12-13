@@ -46,6 +46,9 @@ work: "Load the <name> skill first.">
 
 - <Don't touch the pattern editor, even though it also has a 32.>
 - No other files. If one is needed, stop and report.
+- No docs: don't edit `CLAUDE.md`, `AGENTS.md`, `README.md`, `docs/`,
+  `design/`, `.handoff/` or skills. The PR's `## Behavior changes` section
+  says what changed; the reviewer updates the docs.
 
 ### 5. Expected test changes
 
@@ -73,7 +76,9 @@ Run these in order, one at a time, each in the foreground.
 - The tests in section 5 pass with their new expectations.
 - `test-quiet` and `<npm run check>` pass.
 - A PR from the branch above whose description names every test you edited
-  (an earlier card's PR, if one is open: push to it and add this card).
+  (an earlier card's PR, if one is open: push to it and add this card), and
+  ends with `## Behavior changes`: what now behaves differently, in a few
+  lines, or "None".
 - <If the card changes what's on screen: a screenshot of it on the PR.>
 
 ### 8. Stop and report if
