@@ -12,6 +12,9 @@
   - `kitcheck` is optional: the repo's own check that its spec map is
     complete (for example `node scripts/e2e-specs.mjs --check`). `kit-check`
     runs it.
+  - `anchors` is optional: the pattern code and docs use to cite a section
+    (for example `SPEC (§[0-9.]+[a-z]?)`; the first group, if any, is the
+    anchor). `kit-check` warns on a citation no live heading holds.
   - `selector` is optional: a script that prints the spec files for the
     current branch's changes, separated by spaces or newlines. Delete its
     line if the repo has none. If the selector can't place a changed file,

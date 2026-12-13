@@ -8,8 +8,8 @@
 
   Never put here: a feature's or module's decisions (docs/decisions/<area>.md),
   design rules (design/), procedures (.claude/skills/), history ("X was Y
-  before 0.8": git and the issues have it). Each of those gets a row in
-  "Where things are" instead.
+  before 0.8": git and the issues have it), or a rule that defers to another
+  doc. Each of those gets a row in "Where things are" instead.
 
   Replace every <...> and delete these comments.
 -->
@@ -50,22 +50,18 @@
 
 <!-- The routing table. One row per area of the spec map, plus design and
      the skills. Read the row's docs before working in that area; quote its
-     decisions in task cards. Keep it current: a new area, decisions file or
-     skill gets its row in the PR that adds it. -->
+     decisions in task cards. Each row names one area file: not a spec
+     section, not two docs for the same area. -->
 
 | Working on | Read first | Skill |
 | --- | --- | --- |
-| <the sequencer> | `docs/decisions/<sequencer>.md`, `docs/SPEC.md` §<5.38> | |
+| <the sequencer> | `docs/decisions/<sequencer>.md` | |
 | <tile faces, trays, icons> | `design/<LAYOUT.md>`, `docs/decisions/<ui>.md` | `ui-design` |
 | <a new module> | `docs/decisions/<modules>.md` | `new-module` |
 
 ## Where new knowledge goes
 
-- A decision from grooming: its area's `docs/decisions/<area>.md`, in the PR
-  that builds it. Current rules only, each with its issue number.
-- A design rule: `design/`.
-- A procedure done twice: a skill in `.claude/skills/<name>/`.
-- A rule for every task: here, and only if it is one.
+Every PR keeps the docs true: `.handoff/PLANNER.md`, "Keeping the docs true", says which doc, who updates it, and when.
 
 ## Git
 

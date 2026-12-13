@@ -25,8 +25,18 @@
 #   - tests.md: its focused and full lines; its selector runs; its kitcheck
 #     line (the repo's own map check, if it has one) passes; its baseline is
 #     under 30 days old
+#   - shadow references (PLANNER.md, "One copy of each fact"), each a WARN:
+#     a doc that defers to another ("where this is silent", "stays the
+#     reference", "still holds", "read that X's"); a SPEC*.md over 100 lines
+#     once docs/decisions/ exists, or the kit onboarded before the spec was
+#     folded; a docs/history/ doc (or one with the history banner) still
+#     routed or cited; citations matching tests.md's `anchors:` pattern that
+#     no live heading holds (or only a retired one); a routing row naming two
+#     docs that hold rules for one area; versions in decisions headings
 #   - each skill: frontmatter with a name matching its folder and a
 #     description
+#
+# Tests: tests/kit-check.sh (a fixture repo per check; run in the container).
 set -uo pipefail
 
 KIT=/usr/local/share/code-container/handoff
@@ -36,7 +46,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --review) review=1 ;;
         --since) since="${2:?--since needs a date}"; shift ;;
-        -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Usage: kit-check [--review [--since DATE]]" >&2; exit 2 ;;
     esac
     shift
@@ -68,6 +78,13 @@ size_check() {
 }
 
 echo "kit-check: $root"
+
+# A "name: command" line from .handoff/tests.md.
+read_cmd() {
+    [ -f .handoff/tests.md ] || return 0
+    sed -n -E "s/^[[:space:]>*-]*\`?$1:[[:space:]]*(.*)\$/\\1/p" .handoff/tests.md \
+        | head -n1 | sed -E 's/`[[:space:]]*$//; s/[[:space:]]+$//'
+}
 
 section "Kit files"
 for f in AGENTS.md .handoff/PLANNER.md .handoff/tests.md; do
@@ -170,12 +187,156 @@ for f in "${docs[@]+"${docs[@]}"}"; do
 done
 [ "$missing" -eq 0 ] && pass "every path named in ${#docs[@]} doc(s) exists"
 
+section "Shadow references (PLANNER.md, \"One copy of each fact\")"
+HISTORY_BANNER='History only. Not read for development.'
+# Every doc and source file, tracked or new, that git doesn't ignore.
+all_files=()
+while IFS= read -r f; do [ -f "$f" ] && all_files+=("$f"); done < <(git ls-files -co --exclude-standard | sort -u)
+md_files=(); history=(); live_md=()
+for f in "${all_files[@]+"${all_files[@]}"}"; do
+    [[ "$f" == *.md ]] && md_files+=("$f")
+done
+for f in "${md_files[@]+"${md_files[@]}"}"; do
+    # The banner opens a retired doc; a doc that only quotes it isn't one.
+    if [[ "$f" == docs/history/* ]] || head -n 5 "$f" | grep -q -F "$HISTORY_BANNER"; then
+        history+=("$f")
+    else
+        live_md+=("$f")
+    fi
+done
+is_history() { local h; for h in "${history[@]+"${history[@]}"}"; do [ "$h" = "$1" ] && return 0; done; return 1; }
+specs=()
+for f in "${live_md[@]+"${live_md[@]}"}"; do
+    [[ "$(basename "$f" | tr 'a-z' 'A-Z')" == SPEC*.MD ]] && specs+=("$f")
+done
+# Print at most 10 findings of one check, then a count.
+cap_warn() {
+    local what="$1" n=0 line
+    while IFS= read -r line; do
+        n=$((n + 1))
+        [ "$n" -le 10 ] && warn "$line"
+    done
+    [ "$n" -gt 10 ] && warn "... and $((n - 10)) more $what"
+    [ "$n" -eq 0 ] && return 1
+    return 0
+}
+
+# Defer clauses: a doc that hands its authority to another.
+defer_docs=()
+for f in "${docs[@]+"${docs[@]}"}" "${specs[@]+"${specs[@]}"}" "${live_md[@]+"${live_md[@]}"}"; do
+    case "$f" in .handoff/PLANNER.md) continue ;; esac
+    [[ "$f" == docs/* || "$f" == SPEC* || " ${docs[*]+"${docs[*]}"} ${specs[*]+"${specs[*]}"} " == *" $f "* ]] || continue
+    is_history "$f" && continue
+    [[ " ${defer_docs[*]+"${defer_docs[*]}"} " == *" $f "* ]] || defer_docs+=("$f")
+done
+if [ ${#defer_docs[@]} -gt 0 ] && cap_warn "defer clauses" < <(perl -ne 'if (/where (this|it) is silent|\bstays? the reference\b|(?<!\ba )\bstill holds?\b|\bread that .*\x27s\b/i) { s/^\s+|\s+$//g; print "$ARGV:$.: defers to another doc: \"" . substr($_, 0, 90) . "\"\n" } close ARGV if eof' "${defer_docs[@]}"); then :
+else pass "no doc defers to another (where this is silent, stays the reference, ...)"; fi
+
+# Monolith spec, and onboarding order: a spec still more than an index.
+big_specs=()
+for f in "${specs[@]+"${specs[@]}"}"; do
+    [ "$(lines "$f")" -gt 100 ] && big_specs+=("$f ($(lines "$f") lines)")
+done
+if [ ${#big_specs[@]} -eq 0 ]; then
+    pass "no spec longer than an index (100 lines)"
+elif [ -d docs/decisions ]; then
+    for b in "${big_specs[@]}"; do warn "$b: still more than an index although docs/decisions/ exists: the fold isn't finished (Onboarding, step 1)"; done
+fi
+if [ ${#big_specs[@]} -gt 0 ] && [ ! -d docs/decisions ] && [ -f AGENTS.md ] && [ -f .handoff/tests.md ]; then
+    warn "onboarded before the fold: not yet folded into docs/decisions/: ${big_specs[*]}. Fold first (Onboarding, step 1); no card should run until then"
+elif [ ${#big_specs[@]} -eq 0 ] || [ -d docs/decisions ]; then
+    pass "onboarding order: no unfolded spec behind the kit"
+fi
+
+# History still routed or cited.
+routes=()
+for f in CLAUDE.md AGENTS.md .handoff/PLANNER.md "${decisions[@]+"${decisions[@]}"}" "${skills[@]+"${skills[@]}"}"; do
+    [ -f "$f" ] && routes+=("$f")
+done
+sources=()
+for f in "${all_files[@]+"${all_files[@]}"}"; do
+    [[ "$f" == *.md ]] && continue
+    case "$f" in *.png|*.jpg|*.jpeg|*.gif|*.svg|*.ico|*.woff*|*.ttf|*.wasm|*.lock|package-lock.json) continue ;; esac
+    sources+=("$f")
+done
+routed=0
+for h in "${history[@]+"${history[@]}"}"; do
+    base="$(basename "$h")"
+    terms=(-e "$h")
+    # The bare name too, unless a live doc shares it (docs/SPEC.md, the new index).
+    shares=0
+    for l in "${live_md[@]+"${live_md[@]}"}"; do [ "$(basename "$l")" = "$base" ] && shares=1; done
+    [ "$shares" -eq 0 ] && [ "$base" != README.md ] && terms+=(-e "$base")
+    hits="$(grep -l -F "${terms[@]}" "${routes[@]+"${routes[@]}"}" "${sources[@]+"${sources[@]}"}" 2>/dev/null | grep -v -x -F "$h" | head -n 3 | tr '\n' ' ')"
+    if [ -n "$hits" ]; then
+        warn "$h is history but still routed or cited, from: $hits"
+        routed=$((routed + 1))
+    fi
+done
+[ "$routed" -eq 0 ] && pass "history docs (${#history[@]}) are neither routed nor cited"
+
+# Dangling citations, with the repo's citation pattern from tests.md.
+anchors="$(read_cmd anchors)"
+if [ -n "$anchors" ]; then
+    cite_files=()
+    for f in "${live_md[@]+"${live_md[@]}"}" "${sources[@]+"${sources[@]}"}"; do cite_files+=("$f"); done
+    if cap_warn "dangling citations" < <(ANCHORS="$anchors" HIST="$(printf '%s\n' "${history[@]+"${history[@]}"}")" perl -e '
+        my $re = qr/$ENV{ANCHORS}/;
+        my %hist = map { $_ => 1 } grep { length } split /\n/, $ENV{HIST};
+        my (%cite, @live, @retired);
+        for my $f (@ARGV) {
+            open my $fh, "<", $f or next;
+            while (my $l = <$fh>) {
+                if ($f =~ /\.md$/ && $l =~ /^#+\s/) {
+                    if ($l =~ /retired/i) { push @retired, $l } else { push @live, $l }
+                    next;
+                }
+                while ($l =~ /$re/g) {
+                    my $key = defined $1 ? $1 : $&;
+                    $key =~ s/[.,;:)]+$//;
+                    $cite{$key} //= "$f:$.";
+                }
+            }
+        }
+        my $bad = 0;
+        for my $k (sort keys %cite) {
+            my $tok = qr/\Q$k\E(?![0-9A-Za-z.])/;
+            next if grep { /$tok/ } @live;
+            $bad++;
+            if (grep { /$tok/ } @retired) { print "$cite{$k}: cites $k, which only a retired heading holds\n" }
+            else { print "$cite{$k}: cites $k, which no heading holds\n" }
+        }
+        exit($bad ? 0 : 1);
+    ' "${cite_files[@]}"); then :
+    else pass "every citation matching \"$anchors\" resolves to a live heading"; fi
+else
+    pass "no anchors: line in tests.md, so citations aren't checked"
+fi
+
+# Two homes for one area: a routing row naming more than one rules doc.
+if [ -f CLAUDE.md ] && grep -q -E '^## Where things are' CLAUDE.md; then
+    if cap_warn "routing rows" < <(sed -n '/^## Where things are/,/^## /p' CLAUDE.md | perl -ne '
+        next unless /^\|/; next if /^\|\s*-/;
+        my @c = split /\|/; my $area = $c[1] // ""; my $read = $c[2] // "";
+        $area =~ s/^\s+|\s+$//g; next if $area =~ /^Working on$/i;
+        my %home;
+        while ($read =~ /`([^`]+\.md)`/g) {
+            my $p = $1; next if $p =~ m{^design/};
+            my $k = $p =~ m{^docs/decisions/([^/.]+)} ? "decisions:$1" : $p;
+            $home{$k} = 1;
+        }
+        $home{"spec section"} = 1 if $read =~ /§/ && !grep { /SPEC/i } keys %home;
+        print "CLAUDE.md routes \"$area\" to " . scalar(keys %home) . " docs holding its rules: " . join(", ", sort keys %home) . "\n" if keys %home > 1;
+    '); then :
+    else pass "each routing row names one home for its area"; fi
+fi
+
+# Versions in headings.
+if [ ${#decisions[@]} -gt 0 ] && cap_warn "versioned headings" < <(perl -ne 'chomp; print "$ARGV:$.: version in a heading: " . substr($_, 0, 80) . "\n" if /^#+\s.*(?<![§\d.])\d+\.\d+\.\d+/; close ARGV if eof' "${decisions[@]}"); then :
+else pass "no versions in the decisions files' headings"; fi
+
 section "Tests (.handoff/tests.md)"
 if [ -f .handoff/tests.md ]; then
-    read_cmd() {
-        sed -n -E "s/^[[:space:]>*-]*\`?$1:[[:space:]]*(.*)\$/\\1/p" .handoff/tests.md \
-            | head -n1 | sed -E 's/`[[:space:]]*$//; s/[[:space:]]+$//'
-    }
     for k in focused full; do
         if [ -n "$(read_cmd $k)" ]; then pass "a '$k:' line"; else fail "no '$k:' line (test-quiet needs it)"; fi
     done
@@ -229,7 +390,7 @@ if [ "$review" -eq 1 ]; then
     if ! command -v claude >/dev/null; then
         fail "Claude Code (claude) isn't installed here"
     else
-        claude -p "You are checking this repo's agent context for drift, read-only. Read .handoff/PLANNER.md, section \"Where knowledge lives\", then CLAUDE.md, AGENTS.md, docs/decisions/, design/ and .claude/skills/. Look at what changed since $since (git log --since=\"$since\" --stat, and the diffs of those docs). Report, as a short list with file and line: knowledge in the wrong home (a decision, design rule or procedure in CLAUDE.md; rules inside a skill), decisions the merged work built that no decisions file records, procedures repeated in task cards or commits that should be a skill, and docs that contradict each other or the code. Change nothing. End with one line: DRIFT: none, or DRIFT: found." \
+        claude -p "You are checking this repo's agent context for drift, read-only. Read .handoff/PLANNER.md, section \"Where knowledge lives\", then CLAUDE.md, AGENTS.md, docs/decisions/, design/ and .claude/skills/. Look at what changed since $since (git log --since=\"$since\" --stat, and the diffs of those docs). Report, as a short list with file and line: knowledge in the wrong home (a decision, design rule or procedure in CLAUDE.md; rules inside a skill), docs that defer to other docs, sections restated in two places, docs under docs/history/ that are still read or cited, decisions the merged work built that no decisions file records, procedures repeated in task cards or commits that should be a skill, and docs that contradict each other or the code. Change nothing. End with one line: DRIFT: none, or DRIFT: found." \
             --allowedTools "Read,Grep,Glob,Bash(git log *),Bash(git diff *),Bash(git show *),Bash(gh issue view *),Bash(gh pr view *)" ||
             fail "the review didn't run"
     fi
