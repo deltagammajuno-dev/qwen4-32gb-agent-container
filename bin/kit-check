@@ -30,8 +30,10 @@
 #     reference", "still holds", "read that X's"); a SPEC*.md over 100 lines
 #     once docs/decisions/ exists, or the kit onboarded before the spec was
 #     folded; a docs/history/ doc (or one with the history banner) still
-#     routed or cited; citations matching tests.md's `anchors:` pattern that
-#     no live heading holds (or only a retired one); a routing row naming two
+#     routed from the kit files, decisions files or skills (code and other
+#     docs may cite it as the origin), one in docs/history/ without the
+#     banner, or a cited docs/history/ path that doesn't exist; citations
+#     matching tests.md's `anchors:` pattern that no live heading holds (or only a retired one); a routing row naming two
 #     docs that hold rules for one area; versions in decisions headings
 #   - each skill: frontmatter with a name matching its folder and a
 #     description
@@ -46,7 +48,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --review) review=1 ;;
         --since) since="${2:?--since needs a date}"; shift ;;
-        -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Usage: kit-check [--review [--since DATE]]" >&2; exit 2 ;;
     esac
     shift
@@ -248,9 +250,12 @@ elif [ ${#big_specs[@]} -eq 0 ] || [ -d docs/decisions ]; then
     pass "onboarding order: no unfolded spec behind the kit"
 fi
 
-# History still routed or cited.
+# History: never routed from the agent's context (the kit files, the decisions
+# files, the skills); code, tests and other docs may cite it as where something
+# came from. Either way it carries the banner, and a citation names a doc that
+# exists.
 routes=()
-for f in CLAUDE.md AGENTS.md .handoff/PLANNER.md "${decisions[@]+"${decisions[@]}"}" "${skills[@]+"${skills[@]}"}"; do
+for f in CLAUDE.md AGENTS.md .handoff/PLANNER.md .handoff/tests.md "${decisions[@]+"${decisions[@]}"}" "${skills[@]+"${skills[@]}"}"; do
     [ -f "$f" ] && routes+=("$f")
 done
 sources=()
@@ -259,7 +264,12 @@ for f in "${all_files[@]+"${all_files[@]}"}"; do
     case "$f" in *.png|*.jpg|*.jpeg|*.gif|*.svg|*.ico|*.woff*|*.ttf|*.wasm|*.lock|package-lock.json) continue ;; esac
     sources+=("$f")
 done
+origins=()
+for f in "${sources[@]+"${sources[@]}"}" "${live_md[@]+"${live_md[@]}"}"; do
+    [[ " ${routes[*]+"${routes[*]}"} " == *" $f "* ]] || origins+=("$f")
+done
 routed=0
+cited=0
 for h in "${history[@]+"${history[@]}"}"; do
     base="$(basename "$h")"
     terms=(-e "$h")
@@ -267,13 +277,26 @@ for h in "${history[@]+"${history[@]}"}"; do
     shares=0
     for l in "${live_md[@]+"${live_md[@]}"}"; do [ "$(basename "$l")" = "$base" ] && shares=1; done
     [ "$shares" -eq 0 ] && [ "$base" != README.md ] && terms+=(-e "$base")
-    hits="$(grep -l -F "${terms[@]}" "${routes[@]+"${routes[@]}"}" "${sources[@]+"${sources[@]}"}" 2>/dev/null | grep -v -x -F "$h" | head -n 3 | tr '\n' ' ')"
+    hits="$(grep -l -F "${terms[@]}" "${routes[@]+"${routes[@]}"}" 2>/dev/null | grep -v -x -F "$h" | head -n 3 | tr '\n' ' ')"
     if [ -n "$hits" ]; then
-        warn "$h is history but still routed or cited, from: $hits"
+        warn "$h is history but still routed, from: $hits(route only live docs; code may cite it as the origin)"
         routed=$((routed + 1))
     fi
+    if [ ${#origins[@]} -gt 0 ] && grep -q -l -F "${terms[@]}" "${origins[@]}" 2>/dev/null; then
+        cited=$((cited + 1))
+    fi
+    if [[ "$h" == docs/history/* ]] && ! head -n 5 "$h" | grep -q -F "$HISTORY_BANNER"; then
+        warn "$h is in docs/history/ without the banner (\"$HISTORY_BANNER\")"
+    fi
 done
-[ "$routed" -eq 0 ] && pass "history docs (${#history[@]}) are neither routed nor cited"
+[ "$routed" -eq 0 ] && pass "history docs (${#history[@]}) are not routed; $cited cited as the origin from code or docs (allowed)"
+# A citation of history names a doc that exists.
+if [ ${#sources[@]} -gt 0 ] || [ ${#live_md[@]} -gt 0 ]; then
+    if cap_warn "missing history docs" < <(grep -o -H -E 'docs/history/[A-Za-z0-9_./-]+\.md' "${sources[@]+"${sources[@]}"}" "${live_md[@]+"${live_md[@]}"}" 2>/dev/null | sort -u | while IFS=: read -r from path; do
+        [ -e "$path" ] || echo "$from names $path, which doesn't exist"
+    done); then :
+    else pass "every docs/history/ path cited exists"; fi
+fi
 
 # Dangling citations, with the repo's citation pattern from tests.md.
 anchors="$(read_cmd anchors)"
@@ -390,7 +413,7 @@ if [ "$review" -eq 1 ]; then
     if ! command -v claude >/dev/null; then
         fail "Claude Code (claude) isn't installed here"
     else
-        claude -p "You are checking this repo's agent context for drift, read-only. Read .handoff/PLANNER.md, section \"Where knowledge lives\", then CLAUDE.md, AGENTS.md, docs/decisions/, design/ and .claude/skills/. Look at what changed since $since (git log --since=\"$since\" --stat, and the diffs of those docs). Report, as a short list with file and line: knowledge in the wrong home (a decision, design rule or procedure in CLAUDE.md; rules inside a skill), docs that defer to other docs, sections restated in two places, docs under docs/history/ that are still read or cited, decisions the merged work built that no decisions file records, procedures repeated in task cards or commits that should be a skill, and docs that contradict each other or the code. Change nothing. End with one line: DRIFT: none, or DRIFT: found." \
+        claude -p "You are checking this repo's agent context for drift, read-only. Read .handoff/PLANNER.md, section \"Where knowledge lives\", then CLAUDE.md, AGENTS.md, docs/decisions/, design/ and .claude/skills/. Look at what changed since $since (git log --since=\"$since\" --stat, and the diffs of those docs). Report, as a short list with file and line: knowledge in the wrong home (a decision, design rule or procedure in CLAUDE.md; rules inside a skill), docs that defer to other docs, sections restated in two places, docs under docs/history/ that CLAUDE.md, AGENTS.md, the decisions files or the skills still route to or rely on (code citing one as the origin is fine), decisions the merged work built that no decisions file records, procedures repeated in task cards or commits that should be a skill, and docs that contradict each other or the code. Change nothing. End with one line: DRIFT: none, or DRIFT: found." \
             --allowedTools "Read,Grep,Glob,Bash(git log *),Bash(git diff *),Bash(git show *),Bash(gh issue view *),Bash(gh pr view *)" ||
             fail "the review didn't run"
     fi

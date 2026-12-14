@@ -45,7 +45,7 @@ a long `CLAUDE.md` is easy to overlook, however carefully you read.
 | The executor's brief | `AGENTS.md`, about 150 lines |
 | Which tests a file needs | The spec map, if the repo has one |
 | A handoff spec from a prototype | A seed only: folded into the area files at onboarding. `SPEC.md` then becomes a short index (about 60 lines: the model in one page and a table from each section to its file) or is deleted |
-| Superseded or absorbed docs (old specs, prototype briefs, snapshots of merged projects) | `docs/history/`, each starting with the banner "History only. Not read for development." Never routed, never cited |
+| Superseded or absorbed docs (old specs, prototype briefs, snapshots of merged projects) | `docs/history/`, each starting with the banner "History only. Not read for development." Never routed; code may cite one as where something came from |
 | Grooming and release history | Issues and git. Never copied into the docs |
 
 Who updates each of these, and when: "Keeping the docs true", below.
@@ -74,7 +74,9 @@ that drift apart. An agent can't tell which one holds. So:
   the reference" or "read X before editing". If X still holds, fold it in;
   if not, retire it.
 - **Retired docs** move to `docs/history/` with the banner, and are never
-  routed or cited.
+  routed: no kit file, decisions file or skill names them. Code, tests and
+  other docs may cite one as where something came from; it stays in the
+  repo, so the citation still lands.
 - **Stable citations.** Code cites an area file and a stable anchor, or an
   issue number. Where code already cites section numbers, keep the numbers
   in the headings as anchors (`## §5.38 The Seq`), so moving a section
@@ -364,7 +366,7 @@ the same PR, before it merges.
 | `AGENTS.md` | Commands, layout or hard rules change |
 | `.handoff/tests.md` | Test commands change, or the baseline does (a fixed or a newly accepted failure) |
 | Skills | A procedure has been done twice (a new skill), or a skill's steps change |
-| `docs/history/` | A doc is retired: it moves here with the banner, and the same PR removes its routing row, its reading-list entries and every citation of it |
+| `docs/history/` | A doc is retired: it moves here with the banner, and the same PR removes its routing row, its reading-list entries and every mention of it in the kit files, decisions files and skills. Citations from code may stay |
 
 The spec map is data, not a doc: an executor adds a new file to it when its
 card says so.
