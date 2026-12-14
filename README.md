@@ -257,7 +257,7 @@ Run inside a project clone, whenever you like; it changes nothing. It's the onbo
 - **shadow references**, which make knowledge live in two places that drift apart (`PLANNER.md`, "One copy of each fact"):
   - a doc that defers to another ("where this is silent, X holds", "stays the reference", "still holds");
   - a `SPEC*.md` still longer than an index once `docs/decisions/` exists, or a kit onboarded before the spec was folded;
-  - a retired doc (in `docs/history/`, or carrying the history banner) still routed or cited;
+  - a retired doc (in `docs/history/`, or carrying the history banner) still routed from the kit files, decisions files or skills (code may cite it as the origin), one in `docs/history/` without the banner, or a cited `docs/history/` path that doesn't exist;
   - citations that no live heading holds, if `tests.md` has an `anchors:` line with the repo's citation pattern (for example `anchors: SPEC (§[0-9.]+[a-z]?)`);
   - a routing row naming two docs that hold rules for one area;
   - version numbers in the decisions files' headings.
@@ -267,7 +267,7 @@ Its tests are in `tests/kit-check.sh`: a small fixture repo per check. Run it in
 | Command | What it does |
 | --- | --- |
 | `kit-check` | The checks above. Exit 1 if anything FAILs; WARNs are things to look at |
-| `kit-check --review` | Also has Claude Code, read-only, look for knowledge in the wrong home over the last 30 days: decisions left in `CLAUDE.md`, docs that defer to other docs, sections restated in two places, history docs still read or cited, built decisions no decisions file records, procedures that should be skills, docs that contradict each other |
+| `kit-check --review` | Also has Claude Code, read-only, look for knowledge in the wrong home over the last 30 days: decisions left in `CLAUDE.md`, docs that defer to other docs, sections restated in two places, history docs the kit files, decisions files or skills still route to or rely on, built decisions no decisions file records, procedures that should be skills, docs that contradict each other |
 | `kit-check --review --since 2026-12-01` | The same, over the history since that date |
 
 ### `model`: choose the local model
@@ -374,7 +374,7 @@ Each project repo gets a small kit so the planner can prepare work and the local
 | `.handoff/PLANNER.md` | The planner's instructions: where knowledge lives, onboarding, when to hand off, big issues, the task card, review, keeping the docs true | Copied from this repo; `clone` offers to copy it in |
 | `CLAUDE.md` | Rules for every task, about 200 lines, and a "Where things are" table routing each area to its one area file, the design docs and the skills | Claude Code, at onboarding (from the template); then kept true by every PR |
 | `docs/decisions/<area>.md` | One area's behavior and settled decisions, one heading per module or feature, current rules only | Whoever finishes the PR that changes it: the reviewer for a local-model build, Claude Code for its own. Never the local model |
-| `docs/history/` | Retired docs (old specs, prototype briefs), each with a "History only" banner. Never routed or cited | The PR that retires a doc |
+| `docs/history/` | Retired docs (old specs, prototype briefs), each with a "History only" banner. Never routed; code may cite one as the origin | The PR that retires a doc |
 | `.claude/skills/<name>/SKILL.md` | A repeatable procedure: steps and links. Claude Code and opencode both load these | Claude Code, once a procedure has been done twice |
 | `AGENTS.md` | The local model's brief, about 150 lines | The planner, once per repo |
 | `.handoff/tests.md` | Test commands, selector, baseline failures, scoping check | The planner, once per repo |

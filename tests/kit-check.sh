@@ -113,7 +113,22 @@ fixture history-cited
 mkdir -p docs/history
 printf '> History only. Not read for development.\n\n# Old brief\n' > docs/history/BRIEF.md
 printf '// The colors come from BRIEF.md.\nexport const b = 2;\n' > src/b.ts
-check "history doc cited from code" 'still routed or cited, from: src/b.ts'
+clean "history doc cited from code as the origin"
+
+fixture history-cited-by-decisions
+mkdir -p docs/history
+printf '> History only. Not read for development.\n\n# Old brief\n' > docs/history/BRIEF.md
+printf '\nThe colors are in docs/history/BRIEF.md.\n' >> docs/decisions/seq.md
+check "history doc cited from a decisions file" 'BRIEF.md is history but still routed, from: docs/decisions/seq.md'
+
+fixture history-no-banner
+mkdir -p docs/history
+printf '# Old brief\n' > docs/history/BRIEF.md
+check "history doc without the banner" 'BRIEF.md is in docs/history/ without the banner'
+
+fixture history-missing
+printf '// From docs/history/GONE.md.\nexport const g = 4;\n' > src/g.ts
+check "code citing a history doc that doesn't exist" 'src/g.ts names docs/history/GONE.md'
 
 fixture banner-outside
 printf '> History only. Not read for development.\n\n# Old plan\n' > docs/OLDPLAN.md
