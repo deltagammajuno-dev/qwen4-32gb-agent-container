@@ -90,7 +90,8 @@ this model's settings icon and set:
   Trust Remote Code       On        (trust_remote_code)
   SSD N-gram Offload      On        (qwen4_ple_ssd_offload)
   MTP                     On        (mtp_enabled)
-  Context Window          65536     (max_context_window)
+  Context Window          128000    (max_context_window)
+  MoE Expert Offload      On, 90%   (moe_expert_offload_enabled, _resident_fraction 0.9)
   Model alias             qwen4-35b-a3b   (model_alias)
   KV cache compression    Off       (oMLX can't combine it with MTP)
   Pin (in the model list) On while you use the container

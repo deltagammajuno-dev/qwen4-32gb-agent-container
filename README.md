@@ -37,7 +37,7 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
 
    These are Mac-side settings; they can't be set from this repo. VS Code also forwards your SSH agent; the container blanks `SSH_AUTH_SOCK` for that, and `verify` checks all of this.
 
-3. **Raise the GPU memory limit to 28 GB.** By default macOS lets the GPU use about 75% of memory, about 24 GB on a 32 GB Mac. Qwen4 with a 64K context needs more. Try it for this session first:
+3. **Raise the GPU memory limit to 28 GB.** By default macOS lets the GPU use about 75% of memory, about 24 GB on a 32 GB Mac. Qwen4 with a 128K context needs more. Try it for this session first:
 
    ```sh
    sudo sysctl iogpu.wired_limit_mb=28672
@@ -85,18 +85,19 @@ Do these once, in order. Steps 3 to 6 set up Qwen4 on oMLX. Step 7 sets up the O
         --local-dir ~/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp
       ```
 
-5. **Configure Qwen4 in oMLX.** Open <http://localhost:8000/admin> and go to **Settings → Model Settings**. Find the row **Qwen4-35B-A3B-oQ4e-mtp** (if it isn't there, do step 4.5) and click its settings icon (tooltip "Sampling Settings"). The dialog has four sections; set:
+5. **Configure Qwen4 in oMLX.** Open <http://localhost:8000/admin> and go to **Settings → Model Settings**. Find the row **Qwen4-35B-A3B-oQ4e-mtp** (if it isn't there, do step 4.5) and click its settings icon (tooltip "Sampling Settings"). The dialog has five sections; set:
 
    | Section | Setting | Value | Why |
    | --- | --- | --- | --- |
-   | Model Settings | Context Window | `65536` | Matches opencode's 64K setting. (Setting it once in Global Settings works too) |
+   | Model Settings | Context Window | `128000` | Matches opencode's 128K setting. (Setting it once in Global Settings works too) |
    | Model Settings | Model Alias | `qwen4-35b-a3b` | The name the container asks for |
    | Acceleration | Lightning MTP | On (oMLX turns it on for this model) | Generates several tokens at a time: faster, same output |
+   | Experimental Features | MoE Expert Offload | On, **90%** resident | Streams the other 10% of the model's experts from the SSD. Frees about 2 GB, which makes room for 128K of context; costs about 30% of the speed (see below) |
    | Memory Saving | SSD N-gram Offload | On | Keeps a 12.8 GB table on the SSD: 22.4 GB in memory instead of 35.2 GB |
    | Memory Saving | KV cache compression | Off | oMLX can't combine any compression format with MTP (see below) |
    | Advanced Settings | Trust Remote Code | On | Its tokenizer ships as Python code in the model; `get-qwen4` checked it is the reviewed code |
 
-   **MTP or KV cache compression: pick one.** oMLX can't run Lightning MTP with KV cache compression in any format (TurboQuant, Affine4 or Affine8, which are one switch); its settings dialog says they "patch the same path MTP relies on". It's an oMLX limitation, not a Qwen4 bug. Keep **MTP on, compression off**: MTP gives the speed (about 60 tokens per second), and Qwen4's cache is small (a 62K-token prompt peaked only about 2 GB above a short one), so 64K fits without compression. Switch to **compression (Affine8), MTP off** only if you need more than 64K of context, or long prompts push the Mac into red memory pressure; then measure the peak and the speed, and keep whichever works better.
+   **128K context: expert offload on, MTP on, compression off.** oMLX can't run Lightning MTP with KV cache compression in any format (TurboQuant, Affine4 or Affine8, which are one switch); its settings dialog says they "patch the same path MTP relies on". It's an oMLX limitation, not a Qwen4 bug. MoE Expert Offload is different: oMLX lets it run beside MTP for Qwen4 (checked 2026-12-14). Offload frees about 2 GB, and Qwen4's cache is small, so a 124K-token prompt peaked at 25.0 GB, under the 27.5 GB ceiling, without compression. The price is speed: about 36 tokens per second instead of about 52 without offload. If you'd rather have the speed than the context, turn MoE Expert Offload off, set the Context Window to `65536`, set the `qwen4-35b-a3b` model's `limit.context` in `.devcontainer/opencode.json` to `65536`, and rebuild the container.
 
    Click **Save**. Then, back in the model list, turn on **Pin** for the model while you use the container: it keeps Qwen4 loaded, so it doesn't take a minute to reload after each idle spell. Turn Pin off on days you don't use the local model, so it isn't holding 21 GB.
 
@@ -329,7 +330,7 @@ Agents can't run it: it needs a person at a terminal. To allow a domain in every
 
 | `model` name | Model | Server | In memory |
 | --- | --- | --- | --- |
-| `qwen4` (default) | Qwen4-35B-A3B oQ4e, MTP | oMLX | 21.2 GB loaded, up to about 25 GB on a 64K prompt |
+| `qwen4` (default) | Qwen4-35B-A3B oQ4e, MTP, expert offload | oMLX | about 21 GB loaded, up to about 25 GB on a 124K prompt |
 | `strong` | qwen3.8:27b | Ollama | about 17 GB |
 | `fast` | qwen3-coder:30b | Ollama | about 19 GB |
 
@@ -340,16 +341,20 @@ Only one model fits in memory at a time, across both servers. When you switch:
 
 `verify` warns if both servers have a model loaded. It tests tool calling on the current model only; to test another, switch with `model` and run `verify` again.
 
-**Memory on a 32 GB Mac.** Qwen4 prompts, measured on 2026-12-11 with the container running:
+**Changing opencode's config.** [`.devcontainer/opencode.json`](.devcontainer/opencode.json) is copied into the image when it's built, and installed when the container is created. Starting or reopening the container doesn't pick up an edit: rebuild it (Command Palette → **Dev Containers: Rebuild Container**). Your model choice, oMLX key, sign-ins and `/workspace` are kept.
 
-| Prompt | Time to answer | oMLX peak | Swap written / read back |
+**Long sessions.** opencode compacts a session (summarizes the older part) once it fills 80% of the model's window, about 102K tokens for Qwen4. The free 20% (`compaction.buffer`) is room for the next reply and tool output. Qwen4 has to read the whole session to compact it, which takes about 2 minutes.
+
+**Memory on a 32 GB Mac.** Qwen4 prompts with expert offload at 90% and MTP on, measured on 2026-12-14 with `host/measure-context`:
+
+| Prompt | Time to read it | oMLX peak | Swap grew |
 | --- | --- | --- | --- |
-| 1,900 tokens | about 10 s | 22.9 GB | none |
-| 24,000 tokens | about 34 s | 23.5 GB | 278 MB / 16 MB |
-| 45,000 tokens | about 55 s | under 25 GB | 155 MB / 22 MB |
-| 62,000 tokens | about 93 s | 25.1 GB | 946 MB / 95 MB |
+| 1,517 tokens | 3 s | 21.1 GB | none |
+| 61,279 tokens | 62 s | 24.8 GB | 886 MB |
+| 91,298 tokens | 103 s | 24.0 GB | 247 MB |
+| 123,564 tokens | 144 s | 25.0 GB | 1.6 GB |
 
-Short answers run at about 60 tokens per second. Long prompts push about 1 GB of other apps' memory to swap, which is fine as long as little comes back. While the agent works:
+Short answers run at about 36 tokens per second (about 52 without expert offload). Long prompts push 1 to 2 GB of other apps' memory to swap, which is fine as long as little comes back. While the agent works:
 
 - Keep the Mac lean: Chrome with a couple of tabs is fine, a heavy tab (several GB) isn't. Quit Keynote and other big apps.
 - Watch swap traffic with `vm_stat 5` in a Mac Terminal. If the swapins and swapouts columns climb steadily, memory is thrashing: close apps, or switch to `model fast`.

@@ -3,7 +3,7 @@
 
   The planner writes this once per repo, at the repo root, and keeps it
   current. It is the local executor's whole brief: opencode and Codex load
-  this file and nothing else, into a context of about 64K tokens.
+  this file and nothing else, into a context of about 128K tokens.
 
   - Keep it to about 150 lines. Point to the full docs; don't copy them.
   - Write commands exactly as they are typed.

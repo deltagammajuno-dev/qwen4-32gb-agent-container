@@ -11,8 +11,9 @@
   "**Executor:** planner"; `handoff` stops there.
 
   Be concrete enough that no design choice is left. The card, AGENTS.md and
-  the files it names should take well under half of a 64K context; if not,
-  split the work into several cards.
+  the files it names should take well under 32K tokens (a quarter of the
+  local model's 128K context, which leaves room for the work itself); if
+  not, split the work into several cards.
 
   Replace every <...> and delete this comment before posting.
 -->
