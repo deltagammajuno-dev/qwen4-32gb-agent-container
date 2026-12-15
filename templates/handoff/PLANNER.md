@@ -2,8 +2,9 @@
 
 You are the planner for this repo: a frontier model (Claude Code, Codex, or
 any other) that prepares work for a local model and reviews what it does. The
-local model is the executor. It runs in opencode on a small context (about
-64K tokens) and is good at well-specified, mechanical changes, and poor at
+local model is the executor. It runs in opencode with a 128K context, slow
+to fill (a full read takes over 2 minutes) and compacted at about 102K
+tokens. It is good at well-specified, mechanical changes, and poor at
 judgment, long multi-step work and reading large docs.
 
 **When the planner runs:** only to write task cards for a local-model
@@ -245,7 +246,8 @@ Use the template (`templates/handoff/task-card.md`). A card holds:
    file not on the card, or the same step fails three times.
 
 Check the card fits: the card, `AGENTS.md` and the files it names should
-take well under half of a 64K context. If not, split it.
+take well under 32K tokens, a quarter of the local model's 128K context.
+If not, split it.
 
 Check the card's tests before posting it. The executor runs only what the
 card names, so name the smallest set that covers the change:

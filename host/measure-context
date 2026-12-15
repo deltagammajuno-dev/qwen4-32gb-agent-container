@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+# measure-context: time Qwen4 prompts on oMLX and record oMLX's peak memory.
+#
+# Run on the Mac, not in the container (issue #8, README step 6 for the key):
+#   read -rs OMLX_KEY; export OMLX_KEY
+#   host/measure-context                    short prompt + a 62K prompt
+#   host/measure-context 2000 62000 120000  prompts of about these many tokens
+#
+# For each prompt it prints one row for the results table: the real prompt
+# tokens oMLX counted, the time to read the prompt, oMLX's peak memory (the
+# process's footprint, polled every half second), swap growth, and the decode
+# speed. The first prompt also generates about 300 tokens to measure speed.
+# Every prompt starts with a fresh random tag, so oMLX's prompt cache can't
+# serve it and the time is a real read. Python 3 standard library only.
+import json
+import os
+import random
+import string
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+BASE = os.environ.get("OMLX_URL", "http://localhost:8000")
+MODEL = os.environ.get("OMLX_MODEL", "qwen4-35b-a3b")
+KEY = os.environ.get("OMLX_KEY", "")
+CHARS_PER_TOKEN = 4.0  # first guess; corrected from the first prompt's real count
+
+WORDS = (
+    "river stone lantern copper meadow signal harbor thread winter orbit cedar "
+    "falcon ledger quartz ember canyon violet anchor summit willow parcel beacon "
+    "marble pepper tundra velvet compass glacier saddle prism juniper monsoon"
+).split()
+
+
+def die(msg):
+    print(f"measure-context: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def request(path, body=None, stream=False):
+    req = urllib.request.Request(
+        BASE + path,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"},
+    )
+    resp = urllib.request.urlopen(req, timeout=1800)
+    return resp if stream else json.load(resp)
+
+
+def swap_used_mb():
+    out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout
+    # "total = 2048.00M  used = 946.25M  free = ..."
+    return float(out.split("used =")[1].split("M")[0])
+
+
+def filler(tokens, rng):
+    words = []
+    target_chars = tokens * CHARS_PER_TOKEN
+    n = 0
+    while n < target_chars:
+        w = rng.choice(WORDS)
+        words.append(w)
+        n += len(w) + 1
+        if len(words) % 12 == 0:
+            words[-1] += "."
+    return " ".join(words)
+
+
+def omlx_pid():
+    out = subprocess.run(["pgrep", "-f", "omlx-server"], capture_output=True, text=True).stdout.split()
+    return out[0] if out else None
+
+
+def footprint_bytes(pid):
+    # macOS's footprint: the process's memory including Metal (GPU) buffers,
+    # which is where the model and its context cache live. /api/status's
+    # model_memory_used counts only the weights, so it misses the cache.
+    out = subprocess.run(["footprint", "-f", "bytes", "-p", pid], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if "Footprint:" in line:
+            return int(line.split("Footprint:")[1].split()[0])
+    return 0
+
+
+class PeakMemory(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.peak = 0
+        self.stop = threading.Event()
+
+    def run(self):
+        while not self.stop.is_set():
+            pid = omlx_pid()
+            if pid:
+                self.peak = max(self.peak, footprint_bytes(pid))
+            self.stop.wait(0.5)
+
+
+def measure(tokens, gen_tokens):
+    rng = random.Random()
+    tag = "".join(rng.choices(string.ascii_lowercase + string.digits, k=16))
+    if gen_tokens:
+        ask = "Write a short story of about 250 words about a lighthouse keeper."
+    else:
+        ask = "Reply with only the word OK."
+    text = f"[{tag}] Ignore the following filler text.\n\n{filler(tokens, rng)}\n\n{ask}"
+    body = {
+        "model": MODEL,
+        "messages": [{"role": "user", "content": text}],
+        "max_tokens": gen_tokens or 16,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+
+    mem = PeakMemory()
+    swap0 = swap_used_mb()
+    mem.start()
+    t0 = time.monotonic()
+    first = None
+    usage = {}
+    try:
+        resp = request("/v1/chat/completions", body, stream=True)
+        for raw in resp:
+            line = raw.decode().strip()
+            if not line.startswith("data:") or line == "data: [DONE]":
+                continue
+            chunk = json.loads(line[5:])
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices", []):
+                delta = choice.get("delta", {})
+                if first is None and (delta.get("content") or delta.get("reasoning_content")):
+                    first = time.monotonic()
+    except urllib.error.HTTPError as e:
+        mem.stop.set()
+        return {"tokens": f"~{tokens}", "error": f"HTTP {e.code}: {e.read().decode()[:200]}"}
+    end = time.monotonic()
+    mem.stop.set()
+    mem.join()
+    first = first or end
+
+    prompt = usage.get("prompt_tokens", 0)
+    completion = usage.get("completion_tokens", 0)
+    decode = end - first
+    return {
+        "tokens": prompt,
+        "chars": len(text),
+        "read_s": first - t0,
+        "peak_gb": mem.peak / 2**30,  # GiB, as oMLX shows it
+        "swap_mb": swap_used_mb() - swap0,
+        "tok_s": (completion - 1) / decode if gen_tokens and decode > 0 and completion > 1 else None,
+    }
+
+
+def main():
+    global CHARS_PER_TOKEN
+    if not KEY:
+        die("set OMLX_KEY first (read -rs OMLX_KEY; export OMLX_KEY). See README step 6.")
+    try:
+        sizes = [int(a) for a in sys.argv[1:]] or [2000, 62000]
+    except ValueError:
+        die("arguments are prompt sizes in tokens, e.g. 2000 62000 120000")
+    try:
+        status = request("/api/status")
+    except urllib.error.HTTPError as e:
+        die(f"oMLX answered {e.code}. A 401 means OMLX_KEY is wrong.")
+    except urllib.error.URLError:
+        die(f"oMLX isn't answering at {BASE}. Is the server running?")
+    print(f"oMLX {status.get('version')}, ceiling {status.get('model_memory_max_formatted')}, model {MODEL}")
+    print("The first prompt also loads the model if it isn't loaded, so it's slower.\n")
+
+    print("| Prompt tokens | Read time | Peak GB | Swap grew | Decode tok/s |")
+    print("| --- | --- | --- | --- | --- |")
+    for i, size in enumerate(sizes):
+        r = measure(size, 300 if i == 0 else 0)
+        if "error" in r:
+            print(f"| {r['tokens']} | failed: {r['error']} | | | |")
+            continue
+        if r["tokens"]:
+            CHARS_PER_TOKEN = r["chars"] / r["tokens"]
+        tok_s = f"{r['tok_s']:.1f}" if r["tok_s"] else ""
+        print(
+            f"| {r['tokens']:,} | {r['read_s']:.0f} s | {r['peak_gb']:.1f} "
+            f"| {r['swap_mb']:+.0f} MB | {tok_s} |",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    main()
