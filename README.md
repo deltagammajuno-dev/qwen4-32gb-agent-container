@@ -320,6 +320,7 @@ Agents can't run it: it needs a person at a terminal. To allow a domain in every
 | --- | --- | --- |
 | `sudo init-firewall.sh` | Container | Rebuilds the firewall and looks up every allowed domain's addresses again: run it if an allowed site stops loading |
 | `host/get-qwen4 [models folder]` | Mac | Downloads the pinned Qwen4 build (default `~/.omlx/models`), checks its Python code against the reviewed checksums, prints the oMLX settings |
+| `host/measure-context [token counts]` | Mac | With `OMLX_KEY` exported, times prompts of about those sizes (default 2000 and 62000) and prints a row each: read time, oMLX's peak memory, swap growth, decode speed |
 | `~/.omlx/bin/omlx restart` | Mac | Restarts the oMLX server: after downloading a model, or changing the memory guard |
 | `ollama stop <model>` | Mac | Unloads an Ollama model now, before switching to Qwen4 |
 | `vm_stat 5` | Mac | Swap traffic every 5 seconds: steadily climbing swapins and swapouts mean memory is thrashing |
@@ -453,7 +454,7 @@ PRs then come from the bot's forks, and you merge as yourself.
 | `.devcontainer/codex-config.toml` | Codex's config: ChatGPT login only |
 | `.devcontainer/git-hooks/pre-push` | Refuses pushes to `main`/`master`, force pushes and pushes to `upstream` |
 | `bin/` | `allow`, `clone`, `handoff`, `model`, `test-quiet`, `verify` (run inside the container; see "Commands") |
-| `host/` | Mac-side files: the GPU memory limit startup file and `get-qwen4` |
+| `host/` | Mac-side files: the GPU memory limit startup file, `get-qwen4` and `measure-context` |
 | `templates/handoff/` | The handoff kit |
 
 ## Credits
