@@ -21,6 +21,8 @@ ARG PLAYWRIGHT_VERSION=1.65.2
 ARG GH_VERSION=2.106.0
 ARG GIT_DELTA_VERSION=0.23.0
 ARG ZSH_IN_DOCKER_VERSION=1.2.1
+ARG RUSTUP_VERSION=1.29.3
+ARG RUST_VERSION=1.97.0
 
 # Install basic development tools and iptables/ipset
 # code-container: gh comes from its pinned release below, not from apt.
@@ -97,6 +99,30 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium && \
 # executablePath. /opt/pw-browsers/chromium is the same link, at a path some
 # setups expect.
 ENV PW_CHROMIUM=/usr/local/bin/playwright-chromium
+
+# code-container: Rust, for projects such as orrisynth. rustup-init is pinned
+# by version and SHA-256 (from static.rust-lang.org/rustup/archive). The
+# toolchain matches orrisynth's rust-toolchain.toml (1.97.0, minimal profile,
+# wasm32-unknown-unknown); a project pinning another version makes rustup
+# download it from static.rust-lang.org, which the allowlist permits.
+# Installed in /usr/local and owned by node, so cargo can write its registry
+# cache. The base image already has gcc, which cargo needs as the linker.
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+ENV PATH=/usr/local/cargo/bin:$PATH
+RUN ARCH=$(dpkg --print-architecture) && \
+  case "$ARCH" in \
+    amd64) T=x86_64-unknown-linux-gnu; SHA=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;; \
+    arm64) T=aarch64-unknown-linux-gnu; SHA=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;; \
+    *) echo "no rustup checksum for $ARCH" >&2; exit 1 ;; \
+  esac && \
+  wget -q "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${T}/rustup-init" && \
+  echo "${SHA}  rustup-init" | sha256sum -c - && \
+  chmod +x rustup-init && \
+  ./rustup-init -y --no-modify-path --profile minimal \
+    --default-toolchain "${RUST_VERSION}" --target wasm32-unknown-unknown && \
+  rm rustup-init && \
+  chown -R node:node /usr/local/rustup /usr/local/cargo && \
+  rustc --version && cargo --version
 
 # Set up non-root user
 USER node

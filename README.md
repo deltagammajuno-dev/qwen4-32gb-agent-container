@@ -419,6 +419,10 @@ The container's Codex config ([`.devcontainer/codex-config.toml`](.devcontainer/
 
 The image includes Chromium for Playwright 1.65.2, in `/opt/ms-playwright`. A project pinned to a different Playwright version wants a different Chromium build and will try to download it, which the firewall blocks. Either bump `PLAYWRIGHT_VERSION` in the [Dockerfile](.devcontainer/Dockerfile) to match the project and rebuild (better), or run `npx playwright install chromium` in the project, `allow` each download host its error names, and run it again.
 
+### Rust
+
+The image includes Rust 1.97.0 (minimal profile, plus the `wasm32-unknown-unknown` target), matching orrisynth's `rust-toolchain.toml`, so `cargo test` needs no toolchain download. cargo fetches crates from `index.crates.io` and `static.crates.io`, which the firewall allows. A project that pins another Rust version makes rustup download it from `static.rust-lang.org` on first use (allowed, but it takes a while); to bake it in, bump `RUST_VERSION` in the [Dockerfile](.devcontainer/Dockerfile) and rebuild. Downloaded crates are kept in the image's `/usr/local/cargo` and are lost on rebuild.
+
 ## Updating tools
 
 - **Container tools:** every version is pinned at the top of [`.devcontainer/Dockerfile`](.devcontainer/Dockerfile). To update, change the version there on a branch, rebuild, run `verify`, and open a PR. Claude Code's, Codex's and opencode's self-updaters are switched off, so versions change only this way.
@@ -443,7 +447,7 @@ PRs then come from the bot's forks, and you merge as yourself.
 
 | Path | What it is |
 | --- | --- |
-| `.devcontainer/Dockerfile` | The image: Anthropic's reference container plus Codex, opencode and Playwright's Chromium |
+| `.devcontainer/Dockerfile` | The image: Anthropic's reference container plus Codex, opencode, Playwright's Chromium and Rust |
 | `.devcontainer/devcontainer.json` | Volumes, firewall start-up, environment |
 | `.devcontainer/init-firewall.sh` | The default-deny firewall |
 | `.devcontainer/allowlist.txt` | Domains the container may reach |

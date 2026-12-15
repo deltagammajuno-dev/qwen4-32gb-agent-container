@@ -49,3 +49,10 @@ nodejs.org
 marketplace.visualstudio.com
 vscode.blob.core.windows.net
 update.code.visualstudio.com
+
+# Rust (cargo and rustup). Each host is listed, since subdomains aren't
+# included. The toolchain is baked into the image; static.rust-lang.org is
+# for a project that pins another Rust version or adds a target.
+index.crates.io
+static.crates.io
+static.rust-lang.org
